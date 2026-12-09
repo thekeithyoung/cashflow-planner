@@ -1,0 +1,229 @@
+{
+const E = window.CashflowEngine;
+const KEY = 'cashflow.v1';
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = n => (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
+const nice = d => { if (!d) return ''; const [y, m, dd] = d.split('-').map(Number); return new Date(y, m - 1, dd).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
+const uid = () => Math.random().toString(36).slice(2, 9);
+const today = E.todayLocal;
+const blank = () => ({ version: 1, balance: 0, settings: { minSpend: 200, cushion: 100, extraDebt: 0 }, incomes: [], bills: [], goals: [], setAside: {}, paychecks: [], lastBackup: null });
+
+let state = load();
+function load() { try { const s = JSON.parse(localStorage.getItem(KEY)); return s && s.version ? s : null; } catch { return null; } }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} }
+function set(fn) { fn(state); save(); render(); }
+
+const KIND = { spend: 'Spending money', bill: 'Bill due before next payday', catchup: 'Overdue, catching up', setaside: 'Saving ahead', goal: 'Goal', debt: 'Extra debt payment', extra: 'Left over' };
+const REPEAT = { monthly: 'Monthly', weekly: 'Weekly', biweekly: 'Every 2 weeks', quarterly: 'Every 3 months', yearly: 'Yearly', once: 'One time' };
+const SCHED = { biweekly: 'Every 2 weeks', weekly: 'Weekly', semimonthly: 'Twice a month', monthly: 'Monthly', irregular: 'Irregular' };
+const TABS = [['home', 'Home'], ['plan', 'Paycheck'], ['bills', 'Bills'], ['goals', 'Goals'], ['income', 'Income'], ['more', 'Backup']];
+
+function sample() {
+  const d = today(), A = n => E.addDays(d, n);
+  return { ...blank(), balance: 200,
+    incomes: [{ id: 'job', name: 'Main job', amount: 1500, schedule: { type: 'biweekly', anchor: d } }],
+    bills: [
+      { id: uid(), name: 'Rent', amount: 900, due: A(3), repeat: 'monthly' },
+      { id: uid(), name: 'Electric', amount: 120, due: A(5), repeat: 'monthly' },
+      { id: uid(), name: 'Phone', amount: 60, due: A(8), repeat: 'monthly' },
+      { id: uid(), name: 'Car insurance', amount: 600, due: A(84), repeat: 'quarterly' }],
+    goals: [{ id: uid(), name: 'Emergency fund', target: 1000, saved: 0, targetDate: A(140) },
+            { id: uid(), name: 'Vacation', target: 2000, saved: 0, fixed: 50 }], sample: true };
+}
+
+/* ---------- screens ---------- */
+function welcome() {
+  return `<h1>Plan every paycheck, offline</h1>
+  <p>Cashflow tells you how much of each paycheck goes to each bill and goal. Everything stays on this device. Nothing connects to a bank.</p>
+  <ol class="steps"><li>Enter your current balance.</li><li>Add your income and how often it arrives.</li><li>Add your bills in priority order, and any goals.</li><li>When you get paid, log the paycheck and follow the plan.</li></ol>
+  <div class="actions"><button data-act="start">Set up my own</button><button class="ghost" data-act="sample">Try it with sample data</button></div>`;
+}
+
+function home() {
+  const cur = state.paychecks.at(-1);
+  const npd = E.nextPayday(state, today());
+  const soon = state.bills.filter(b => b.active !== false && E.toDay(b.due) <= E.toDay(E.addDays(today(), 7))).sort((a, b) => a.due.localeCompare(b.due));
+  const held = Object.values(state.setAside).reduce((a, b) => a + b, 0);
+  let h = state.sample ? `<div class="alert ok small">You are looking at sample data. Erase it under Backup when you are ready to enter your own.</div>` : '';
+  if (cur) {
+    h += `<p class="mute">Safe to spend from your ${nice(cur.date)} paycheck</p><div class="big">${fmt(cur.plan.spendTotal)}</div>`;
+    if (cur.plan.shortBy > 0) h += shortAlert(cur);
+  } else h += `<p class="mute">No paycheck logged yet</p><div class="big">${fmt(0)}</div>`;
+  h += `<div class="actions"><button data-act="log">Log a paycheck</button><button class="ghost" data-act="balance">Update balance</button></div>
+  <div class="card grid2"><div><span class="tag">Balance</span><b class="money">${fmt(state.balance)}</b></div><div><span class="tag">Saved for later bills</span><b class="money">${fmt(held)}</b></div><div><span class="tag">Next payday</span><b>${nice(npd)}</b></div><div><span class="tag">Cushion held back</span><b class="money">${fmt(state.settings.cushion)}</b></div></div>
+  <h2>Due in the next 7 days</h2>`;
+  h += soon.length ? soon.map(b => `<div class="row${E.toDay(b.due) < E.toDay(today()) ? ' short' : ''}"><div class="grow"><b>${esc(b.name)}</b><span class="tag">${E.toDay(b.due) < E.toDay(today()) ? 'Overdue since ' : 'Due '}${nice(b.due)}</span></div><span class="money">${fmt(b.amount)}</span></div>`).join('') : `<p class="mute">Nothing due this week.</p>`;
+  return h;
+}
+
+function shortAlert(cur) {
+  const names = cur.plan.items.filter(i => (i.kind === 'bill' || i.kind === 'catchup') && i.gets < i.need).map(i => esc(i.name)).join(', ');
+  return `<div class="alert"><b>Short by ${fmt(cur.plan.shortBy)}</b>${names} can't be fully covered after your spending money.
+  ${cur.plan.suggestedSpend !== null && !cur.lowered ? `<div class="actions"><button class="danger" data-act="lower">Lower spending to ${fmt(cur.plan.suggestedSpend)} this time</button></div>` : ''}</div>`;
+}
+
+function plan() {
+  const cur = state.paychecks.at(-1);
+  if (!cur) return `<h1>Paycheck plan</h1><p>Log a paycheck to see where each dollar should go.</p><div class="actions"><button data-act="log">Log a paycheck</button></div>`;
+  const p = cur.plan, ticked = cur.ticked || {};
+  let h = `<h1>${fmt(cur.amount)} paycheck, ${nice(cur.date)}</h1><p class="mute">After the ${fmt(state.settings.cushion)} cushion and money already saved, ${fmt(p.available)} was available. Next payday ${nice(p.nextPayday)}. Tick each item when you have moved or paid it.</p>`;
+  if (p.shortBy > 0) h += shortAlert(cur);
+  h += p.items.map((it, i) => {
+    const pct = it.need > 0 ? Math.round(100 * it.gets / it.need) : 100;
+    const isShort = it.gets < it.need, tickable = !['spend', 'extra'].includes(it.kind) && it.gets > 0;
+    const status = it.kind === 'extra' ? '' : isShort ? (it.gets === 0 ? (it.kind === 'bill' || it.kind === 'catchup' ? ` · short ${fmt(it.need)}` : ' · paused') : ` · short ${fmt(it.need - it.gets)}`) : '';
+    return `<div class="row${isShort ? ' short' : ''}${ticked[i] ? ' ticked' : ''}">
+      ${tickable ? `<input type="checkbox" aria-label="Done: ${esc(it.name)}" data-tick="${i}" ${ticked[i] ? 'checked' : ''}>` : '<span style="width:24px;flex:none"></span>'}
+      <div class="grow"><b>${esc(it.name)}</b><span class="tag">${KIND[it.kind]}${it.due ? ', due ' + nice(it.due) : ''}${it.note ? ', ' + esc(it.note) : ''}${status}</span>${it.kind === 'extra' ? '' : `<div class="bar"><i style="width:${pct}%"></i></div>`}</div>
+      <span class="money">${fmt(it.gets)}</span></div>`;
+  }).join('');
+  h += `<div class="row"><span style="width:24px"></span><div class="grow"><b>Total to spend</b></div><b class="money">${fmt(p.spendTotal)}</b></div>`;
+  if (!Object.keys(ticked).length) h += `<div class="actions"><button class="ghost" data-act="replan">Recalculate</button><button class="danger" data-act="unlog">Remove this paycheck</button></div>`;
+  return h;
+}
+
+function listScreen(title, intro, items, rowFn, addLabel, addAct) {
+  return `<h1>${title}</h1><p class="mute">${intro}</p>${items.length ? items.map(rowFn).join('') : '<p class="mute">Nothing here yet.</p>'}<div class="actions"><button data-act="${addAct}">${addLabel}</button></div>`;
+}
+const bills = () => listScreen('Bills', 'Top of the list is paid first when money is tight. Use the arrows to change the order.',
+  state.bills.filter(b => b.active !== false), (b, i, arr) => `<div class="row"><div class="grow"><b>${i + 1}. ${esc(b.name)}</b><span class="tag">${REPEAT[b.repeat] || ''}, next due ${nice(b.due)}${b.isDebt ? `, debt balance ${fmt(b.debtBalance || 0)}` : ''}${state.setAside[b.id] ? `, ${fmt(state.setAside[b.id])} saved` : ''}</span></div><span class="money">${fmt(b.amount)}</span>
+  <button class="icon" aria-label="Move ${esc(b.name)} up" data-up="${b.id}" ${i ? '' : 'disabled'}>↑</button><button class="icon" aria-label="Move ${esc(b.name)} down" data-down="${b.id}" ${i < arr.length - 1 ? '' : 'disabled'}>↓</button><button class="icon" aria-label="Edit ${esc(b.name)}" data-edit-bill="${b.id}">✎</button></div>`, 'Add a bill or debt', 'addbill');
+const goals = () => listScreen('Goals', 'Goals get money after spending money and bills. Top of the list goes first.',
+  state.goals.filter(g => g.active !== false), (g, i, arr) => `<div class="row"><div class="grow"><b>${esc(g.name)}</b><span class="tag">${fmt(g.saved || 0)} of ${fmt(g.target)}${g.targetDate ? ', by ' + nice(g.targetDate) : `, ${fmt(g.fixed || 0)} per paycheck`}</span><div class="bar"><i style="width:${Math.min(100, Math.round(100 * (g.saved || 0) / g.target))}%"></i></div></div>
+  <button class="icon" aria-label="Move ${esc(g.name)} up" data-gup="${g.id}" ${i ? '' : 'disabled'}>↑</button><button class="icon" aria-label="Edit ${esc(g.name)}" data-edit-goal="${g.id}">✎</button></div>`, 'Add a goal', 'addgoal');
+const income = () => listScreen('Income', 'Add each source of money and how often it arrives. Cashflow uses this to find your next payday.',
+  state.incomes, i => `<div class="row"><div class="grow"><b>${esc(i.name)}</b><span class="tag">${SCHED[i.schedule.type]}${i.variable ? ', amount varies' : ''}</span></div><span class="money">${fmt(i.amount)}</span><button class="icon" aria-label="Edit ${esc(i.name)}" data-edit-inc="${i.id}">✎</button></div>`, 'Add income', 'addinc');
+
+function more() {
+  const s = state.settings, age = state.lastBackup ? Math.floor(E.toDay(today()) - E.toDay(state.lastBackup)) : null;
+  return `<h1>Backup and settings</h1>
+  ${age === null || age > 7 ? `<div class="alert small"><b>${age === null ? 'No backup yet' : `Last backup ${age} days ago`}</b>Your data lives only on this device. Save a backup file somewhere safe.</div>` : `<p class="mute">Last backup ${nice(state.lastBackup)}.</p>`}
+  <div class="actions"><button data-act="export">Save backup file</button><button class="ghost" data-act="copy">Copy backup text</button><button class="ghost" data-act="import">Restore a backup</button></div>
+  <h2>Settings</h2><form id="settings" class="grid2">
+  <div><label for="s-min">Minimum spending money per paycheck ($)</label><input id="s-min" type="number" step="0.01" min="0" value="${s.minSpend}"></div>
+  <div><label for="s-cush">Cushion never handed out ($)</label><input id="s-cush" type="number" step="0.01" min="0" value="${s.cushion}"></div>
+  <div><label for="s-debt">Extra toward debts per paycheck ($)</label><input id="s-debt" type="number" step="0.01" min="0" value="${s.extraDebt || 0}"></div>
+  <div style="align-self:end"><button>Save settings</button></div></form>
+  <h2>Start over</h2><p class="mute small">Erases everything on this device. Save a backup first if you might want it back.</p>
+  <div class="actions"><button class="danger" data-act="erase">Erase all data</button></div>`;
+}
+
+/* ---------- forms in a bottom sheet ---------- */
+function sheet(title, fields, onSave, onDelete) {
+  $('#sheet').innerHTML = `<div class="sheet"><form><h2 style="margin-top:0">${esc(title)}</h2>${fields}<div class="actions"><button>Save</button><button type="button" class="ghost" data-close>Cancel</button>${onDelete ? '<button type="button" class="danger" data-del>Delete</button>' : ''}</div></form></div>`;
+  const f = $('#sheet form');
+  f.onsubmit = e => { e.preventDefault(); const v = Object.fromEntries([...f.elements].filter(x => x.name).map(x => [x.name, x.type === 'checkbox' ? x.checked : x.value])); if (onSave(v) !== false) close(); };
+  f.querySelector('[data-close]').onclick = close;
+  if (onDelete) f.querySelector('[data-del]').onclick = () => { onDelete(); close(); };
+  f.querySelector('input,select,textarea')?.focus();
+}
+const close = () => { $('#sheet').innerHTML = ''; render(); };
+const field = (name, label, value = '', type = 'text', extra = '') => `<label for="f-${name}">${label}</label><input id="f-${name}" name="${name}" type="${type}" value="${esc(value)}" ${type === 'number' ? 'step="0.01" min="0"' : ''} ${extra}>`;
+const select = (name, label, opts, value) => `<label for="f-${name}">${label}</label><select id="f-${name}" name="${name}">${Object.entries(opts).map(([k, v]) => `<option value="${k}" ${k === value ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
+const num = v => Math.max(0, Number(v) || 0);
+
+function billForm(b) {
+  b = b || { name: '', amount: '', due: today(), repeat: 'monthly' };
+  sheet(b.id ? 'Edit bill' : 'Add a bill or debt',
+    field('name', 'Name', b.name, 'text', 'required') + `<div class="grid2"><div>${field('amount', 'Amount ($)', b.amount, 'number', 'required')}</div><div>${field('due', 'Next due date', b.due, 'date', 'required')}</div></div>` + select('repeat', 'Repeats', REPEAT, b.repeat) +
+    `<label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" name="isDebt" ${b.isDebt ? 'checked' : ''}> This is a debt (credit card or loan)</label><div class="grid2"><div>${field('debtBalance', 'Debt balance ($), if a debt', b.debtBalance || '', 'number')}</div><div>${field('rate', 'Interest rate (%), if a debt', b.rate || '', 'number')}</div></div>`,
+    v => set(s => { const nb = { ...b, name: v.name.trim(), amount: num(v.amount), due: v.due, dueDay: Number(v.due.slice(8)), repeat: v.repeat, isDebt: v.isDebt, debtBalance: num(v.debtBalance), rate: num(v.rate) }; if (b.id) s.bills[s.bills.findIndex(x => x.id === b.id)] = nb; else s.bills.push({ ...nb, id: uid() }); }),
+    b.id && (() => set(s => { s.bills = s.bills.filter(x => x.id !== b.id); delete s.setAside[b.id]; })));
+}
+function goalForm(g) {
+  g = g || { name: '', target: '', saved: 0 };
+  sheet(g.id ? 'Edit goal' : 'Add a goal',
+    field('name', 'Name', g.name, 'text', 'required') + `<div class="grid2"><div>${field('target', 'Target ($)', g.target, 'number', 'required')}</div><div>${field('saved', 'Already saved ($)', g.saved, 'number')}</div></div>` +
+    `<div class="grid2"><div>${field('targetDate', 'Reach it by (optional)', g.targetDate || '', 'date')}</div><div>${field('fixed', 'Or a fixed amount per paycheck ($)', g.fixed || '', 'number')}</div></div>`,
+    v => set(s => { const ng = { ...g, name: v.name.trim(), target: num(v.target), saved: num(v.saved), targetDate: v.targetDate || null, fixed: num(v.fixed) }; if (g.id) s.goals[s.goals.findIndex(x => x.id === g.id)] = ng; else s.goals.push({ ...ng, id: uid() }); }),
+    g.id && (() => set(s => { s.goals = s.goals.filter(x => x.id !== g.id); })));
+}
+function incForm(i) {
+  i = i || { name: '', amount: '', schedule: { type: 'biweekly', anchor: today(), days: [1, 15], day: 1 } };
+  const sc = i.schedule;
+  sheet(i.id ? 'Edit income' : 'Add income',
+    field('name', 'Name', i.name, 'text', 'required placeholder="Main job"') + field('amount', 'Usual amount ($)', i.amount, 'number', 'required') +
+    `<label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" name="variable" ${i.variable ? 'checked' : ''}> The amount varies</label>` + select('type', 'How often', SCHED, sc.type) +
+    `<p class="small mute">Weekly or every 2 weeks: give one recent or upcoming payday. Twice a month: the two days. Monthly: the day.</p>` +
+    field('anchor', 'A payday (weekly or every 2 weeks)', sc.anchor || today(), 'date') + `<div class="grid2"><div>${field('d1', 'Day of month (monthly, or first of two)', (sc.days || [sc.day || 1])[0], 'number', 'max="31"')}</div><div>${field('d2', 'Second day (twice a month)', (sc.days || [1, 15])[1] || 15, 'number', 'max="31"')}</div></div>`,
+    v => set(s => { const ni = { ...i, name: v.name.trim(), amount: num(v.amount), variable: v.variable, schedule: { type: v.type, anchor: v.anchor || today(), day: Number(v.d1) || 1, days: [Number(v.d1) || 1, Number(v.d2) || 15] } }; if (i.id) s.incomes[s.incomes.findIndex(x => x.id === i.id)] = ni; else s.incomes.push({ ...ni, id: uid() }); }),
+    i.id && (() => set(s => { s.incomes = s.incomes.filter(x => x.id !== i.id); })));
+}
+function logForm() {
+  const inc = state.incomes[0];
+  sheet('Log a paycheck', (state.incomes.length ? select('src', 'From', Object.fromEntries(state.incomes.map(i => [i.id, i.name])), inc.id) : '') +
+    field('amount', 'Amount received ($)', inc ? inc.amount : '', 'number', 'required') + field('date', 'Date received', today(), 'date', 'required') +
+    `<p class="small mute">This adds the paycheck to your balance and builds the plan.</p>`,
+    v => set(s => {
+      const amount = num(v.amount);
+      s.balance = E.r2(s.balance + amount);
+      const pc = { id: uid(), date: v.date, amount, source: v.src, ticked: {}, undo: {} };
+      pc.plan = E.buildPlan(s, pc, { alreadyDeposited: true });
+      s.paychecks.push(pc); s.paychecks = s.paychecks.slice(-26); location.hash = 'plan';
+    }));
+}
+function importForm() {
+  sheet('Restore a backup', `<label for="f-file">Choose a backup file</label><input id="f-file" type="file" accept=".json,application/json"><label for="f-text">Or paste the backup text</label><textarea id="f-text" name="text" rows="5"></textarea><p class="small mute">This replaces everything currently on this device.</p><p id="imp-err" class="small" style="color:var(--red)"></p>`,
+    v => { try { const d = JSON.parse(v.text); if (!d.version || !Array.isArray(d.bills)) throw 0; state = d; save(); } catch { $('#imp-err').textContent = 'That does not look like a Cashflow backup.'; return false; } });
+  $('#f-file').onchange = async e => { const f = e.target.files[0]; if (f) $('#f-text').value = await f.text(); };
+}
+
+/* ---------- actions ---------- */
+function backupText() { state.lastBackup = today(); save(); return JSON.stringify(state, null, 1); }
+const ACT = {
+  start: () => { state = blank(); save(); location.hash = 'income'; render(); },
+  sample: () => { state = sample(); save(); render(); },
+  log: logForm,
+  balance: () => sheet('Update balance', field('bal', 'Total across your accounts right now ($)', state.balance, 'text', 'required inputmode="decimal"'), v => set(s => { s.balance = Number(v.bal) || 0; })),
+  addbill: () => billForm(), addgoal: () => goalForm(), addinc: () => incForm(),
+  lower: () => set(s => { const c = s.paychecks.at(-1); const ns = c.plan.suggestedSpend; c.plan = E.buildPlan(s, c, { alreadyDeposited: true, minSpend: ns }); c.lowered = true; }),
+  replan: () => set(s => { const c = s.paychecks.at(-1); c.plan = E.buildPlan(s, c, { alreadyDeposited: true }); c.lowered = false; }),
+  unlog: () => set(s => { const c = s.paychecks.pop(); s.balance = E.r2(s.balance - c.amount); }),
+  export: () => { const url = URL.createObjectURL(new Blob([backupText()], { type: 'application/json' })); const a = Object.assign(document.createElement('a'), { href: url, download: `cashflow-backup-${today()}.json` }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); render(); },
+  copy: async e => { try { await navigator.clipboard.writeText(backupText()); e.target.textContent = 'Copied'; } catch { e.target.textContent = 'Copy blocked here'; } },
+  import: importForm,
+  erase: () => sheet('Erase all data?', '<p>This removes every bill, goal, paycheck and setting from this device. It cannot be undone without a backup file.</p>', () => { try { localStorage.removeItem(KEY); } catch {} state = null; location.hash = 'home'; })
+};
+function move(list, id, dir) { const i = list.findIndex(x => x.id === id), j = i + dir; if (j < 0 || j >= list.length) return; [list[i], list[j]] = [list[j], list[i]]; }
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('button,[data-act]'); if (!t || t.closest('#sheet')) return;
+  const d = t.dataset;
+  if (d.act && ACT[d.act]) return ACT[d.act](e);
+  if (d.up) return set(s => move(s.bills, d.up, -1));
+  if (d.down) return set(s => move(s.bills, d.down, 1));
+  if (d.gup) return set(s => move(s.goals, d.gup, -1));
+  if (d.editBill) return billForm(state.bills.find(b => b.id === d.editBill));
+  if (d.editGoal) return goalForm(state.goals.find(g => g.id === d.editGoal));
+  if (d.editInc) return incForm(state.incomes.find(i => i.id === d.editInc));
+});
+document.addEventListener('change', e => {
+  const i = e.target.dataset?.tick; if (i === undefined) return;
+  set(s => {
+    const c = s.paychecks.at(-1), it = c.plan.items[i];
+    c.order = c.order || [];
+    if (e.target.checked) { c.undo[i] = JSON.parse(JSON.stringify({ ...s, paychecks: [] })); Object.assign(s, E.applyItem(s, it), { paychecks: s.paychecks }); c.ticked[i] = true; c.order.push(i); }
+    else if (c.undo[i]) { /* undo this tick and any made after it */
+      const pos = c.order.indexOf(i), prev = c.undo[i];
+      for (const k of c.order.splice(pos)) { delete c.undo[k]; delete c.ticked[k]; }
+      Object.assign(s, prev, { paychecks: s.paychecks });
+    }
+  });
+});
+document.addEventListener('submit', e => {
+  if (e.target.id !== 'settings') return; e.preventDefault();
+  set(s => { s.settings.minSpend = num($('#s-min').value); s.settings.cushion = num($('#s-cush').value); s.settings.extraDebt = num($('#s-debt').value); });
+});
+
+function render() {
+  const tab = (location.hash.slice(1) || 'home');
+  $('#nav').innerHTML = state ? TABS.map(([k, v]) => `<a href="#${k}" class="${k === tab ? 'on' : ''}">${v}</a>`).join('') : '';
+  if (!state) { $('#app').innerHTML = welcome(); return; }
+  const view = { home, plan, bills, goals, income, more }[tab] || home;
+  $('#app').innerHTML = view();
+}
+addEventListener('hashchange', render);
+render();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}

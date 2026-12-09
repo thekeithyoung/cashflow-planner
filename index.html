@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cashflow</title>
+<meta name="claude:search" content="Cashflow is an offline paycheck planner. You type in your balance, income, bills and goals, and each payday it tells you how much to put toward each one, protecting a minimum amount of spending money first. It looks like a clean ruled ledger with one large safe-to-spend figure. Also called a paycheck budget, bill planner or zero-based budget tool.">
+<meta name="theme-color" content="#0b5d63">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Libre+Caslon+Text:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm, exact, like a trusted bank statement that talks plainly
+   IDEA: a central bank bulletin ledger: one headline figure, ruled rows beneath
+   PICTURE: the big safe-to-spend figure and the paycheck ledger with fill bars per row
+   COLOUR and TYPE: white, ink #14161a, deep teal #0b5d63, claret for shortfalls; Libre Caslon figures, Inter text
+   LAYOUT: one column up to 760px, bottom tab bar on phones, top tabs on wide screens */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d1416);--ink:light-dark(#14161a,#e8eeee);--mute:light-dark(#5b6168,#9aa7a8);--rule:light-dark(#e3e5e8,#22302f);--teal:light-dark(#0b5d63,#5fb8bd);--tint:light-dark(#e7f1f1,#12292b);--red:light-dark(#a3122f,#ff7d8f);--redt:light-dark(#fbe9ec,#33161c);--card:light-dark(#f7f8f8,#121c1d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip;padding-bottom:84px}
+main{max-width:760px;margin:0 auto;padding:clamp(20px,4vw,40px) max(4vw,16px)}
+h1,h2{font-family:"Libre Caslon Text",Georgia,serif;font-weight:400;line-height:1.1;margin:0 0 8px;text-wrap:balance}
+h1{font-size:clamp(28px,6vw,40px)}h2{font-size:24px;margin-top:28px}
+.big{font-family:"Libre Caslon Text",Georgia,serif;font-size:clamp(52px,14vw,88px);line-height:1;color:var(--teal);white-space:nowrap}
+.mute{color:var(--mute)}.small{font-size:14px}
+.money{font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
+nav{position:fixed;bottom:0;left:0;right:0;background:var(--bg);border-top:1px solid var(--rule);display:flex;justify-content:center;z-index:5}
+nav a{flex:1;max-width:120px;text-align:center;padding:10px 4px 14px;color:var(--mute);text-decoration:none;font-size:13px;min-height:56px}
+nav a.on{color:var(--teal);font-weight:600;box-shadow:inset 0 3px 0 var(--teal)}
+@media(min-width:900px){body{padding:64px 0 0}nav{top:0;bottom:auto;border:0;border-bottom:1px solid var(--rule)}nav a{min-height:0;padding:18px 8px}nav a.on{box-shadow:inset 0 -3px 0 var(--teal)}}
+.row{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--rule)}
+.row .grow{flex:1}.row b{font-weight:600}
+.bar{height:6px;background:var(--rule);border-radius:3px;margin-top:6px;overflow:hidden}.bar i{display:block;height:100%;background:var(--teal)}
+.short .bar i{background:var(--red)}.short .money{color:var(--red)}
+.tag{font-size:12px;color:var(--mute);display:block}
+.alert{background:var(--redt);color:var(--red);border-radius:8px;padding:14px 16px;margin:16px 0}
+.alert b{display:block}.ok{background:var(--tint);color:var(--teal)}
+.card{background:var(--card);border-radius:10px;padding:18px;margin:16px 0}
+button,.btn{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--teal);background:var(--teal);color:#fff;cursor:pointer}
+button.ghost{background:transparent;color:var(--teal)}button.danger{border-color:var(--red);background:transparent;color:var(--red)}
+button.icon{min-width:44px;padding:0;background:transparent;color:var(--mute);border-color:var(--rule)}
+button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
+.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+label{display:block;margin:12px 0 4px;font-size:14px;color:var(--mute)}
+input,select,textarea{font:inherit;font-size:16px;width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--rule);border-radius:8px;background:var(--bg);color:var(--ink)}
+input[type=checkbox]{width:24px;height:24px;min-height:0;accent-color:var(--teal);flex:none}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:0 16px}
+.ticked .grow{text-decoration:line-through;color:var(--mute)}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.4);display:flex;align-items:flex-end;justify-content:center;z-index:10}
+.sheet form{background:var(--bg);width:100%;max-width:560px;max-height:92vh;overflow:auto;border-radius:14px 14px 0 0;padding:22px}
+@media(min-width:600px){.sheet{align-items:center}.sheet form{border-radius:14px}}
+.steps{padding-left:22px}.steps li{margin:8px 0}
+</style>
+</head>
+<body>
+<nav id="nav"></nav>
+<main id="app"><p class="mute">Loading Cashflow…</p></main>
+<div id="sheet"></div>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
