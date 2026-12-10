@@ -274,6 +274,125 @@
     return { thisMonth: sum(x => x.date.startsWith(ym)), thisYear: sum(x => x.date.startsWith(y)), lastYear: sum(x => x.date.startsWith(ly)), lastYearToDate: sum(x => x.date.startsWith(ly) && x.date.slice(5) <= now.slice(5)), lifetime: sum(() => true), bySource, months, year: y };
   }
 
-  const api = { debtSummary, debtPayoff, expectedDates, incomeStats, paychecksPerMonth, monthlyMin, occurrences, simulate, buildPlan, applyItem, nextPayday, payDates, allPaydays, paychecksBefore, nextDue, addDays, addMonths, toDay, todayLocal, r2 };
+  /* ---------- Phase 5: CSV import, categories, goal pace ---------- */
+  function parseCSV(text) {
+    text = String(text || '').replace(/^﻿/, '');
+    const delim = (text.split('\n')[0].match(/;/g) || []).length > (text.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
+    const rows = []; let row = [], cell = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; }
+      else if (c === '"') q = true;
+      else if (c === delim) { row.push(cell.trim()); cell = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell.trim()); if (row.some(x => x !== '')) rows.push(row); row = []; cell = ''; }
+      else cell += c;
+    }
+    row.push(cell.trim()); if (row.some(x => x !== '')) rows.push(row);
+    return rows;
+  }
+  function parseAmount(v) {
+    if (v == null) return null; let s = String(v).trim(); if (!s) return null;
+    let neg = /^\(.*\)$/.test(s) || /^-/.test(s) || /-$/.test(s) || /\bDR\b/i.test(s);
+    s = s.replace(/[^0-9.,]/g, '');
+    if (/,\d{2}$/.test(s) && !/\.\d{2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); else s = s.replace(/,/g, '');
+    const n = parseFloat(s); return isNaN(n) ? null : (neg ? -n : n);
+  }
+  function parseDate(v, order) {
+    const s = String(v || '').trim(); let m;
+    if ((m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/))) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+    if ((m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/))) {
+      let [a, b, y] = [m[1], m[2], m[3]]; if (y.length === 2) y = '20' + y;
+      const [mo, d] = order === 'DMY' ? [b, a] : [a, b];
+      if (+mo < 1 || +mo > 12 || +d < 1 || +d > 31) return null;
+      return `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}`;
+    }
+    const t = Date.parse(s); if (!isNaN(t)) { const x = new Date(t); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; }
+    return null;
+  }
+  /* Guess which column is which from the header names and the values. */
+  function guessColumns(rows) {
+    const head = rows[0].map(h => h.toLowerCase());
+    const hasHeader = head.some(h => /date|desc|amount|debit|credit|memo|payee|details|withdraw|deposit/.test(h));
+    const body = hasHeader ? rows.slice(1) : rows;
+    const find = re => head.findIndex(h => re.test(h));
+    const map = { hasHeader, date: -1, desc: -1, amount: -1, debit: -1, credit: -1, order: 'MDY' };
+    if (hasHeader) {
+      map.date = find(/date/); map.desc = find(/desc|payee|merchant|details|memo|narrative|name/);
+      map.amount = find(/^amount|amount$|^amt/); map.debit = find(/debit|withdraw|money out|paid out/); map.credit = find(/credit|deposit|money in|paid in/);
+      if (map.amount >= 0) { map.debit = -1; map.credit = -1; }
+    }
+    const cols = (rows[0] || []).length, sample = body.slice(0, 20);
+    if (map.date < 0) map.date = [...Array(cols).keys()].find(i => sample.filter(r => parseDate(r[i])).length >= sample.length * 0.8) ?? -1;
+    if (map.amount < 0 && map.debit < 0) map.amount = [...Array(cols).keys()].reverse().find(i => i !== map.date && sample.filter(r => parseAmount(r[i]) !== null && /\d/.test(r[i])).length >= sample.length * 0.8) ?? -1;
+    if (map.desc < 0) { let best = -1, len = 0; for (let i = 0; i < cols; i++) { if (i === map.date || i === map.amount) continue; const l = sample.reduce((a, r) => a + String(r[i] || '').replace(/[\d.,$-]/g, '').length, 0); if (l > len) { len = l; best = i; } } map.desc = best; }
+    if (map.date >= 0 && sample.some(r => { const p = String(r[map.date]).match(/^(\d{1,2})[-/.](\d{1,2})[-/.]/); return p && +p[1] > 12; })) map.order = 'DMY';
+    return map;
+  }
+  /* Turn CSV rows into transactions. Money out is negative. */
+  function toTransactions(rows, map, flipSign) {
+    const body = map.hasHeader ? rows.slice(1) : rows, out = [];
+    for (const r of body) {
+      const date = parseDate(r[map.date], map.order); if (!date) continue;
+      let amount = null;
+      if (map.amount >= 0) amount = parseAmount(r[map.amount]);
+      else { const d = parseAmount(r[map.debit]), c = parseAmount(r[map.credit]); if (d) amount = -Math.abs(d); else if (c) amount = Math.abs(c); }
+      if (amount === null || amount === 0) continue;
+      if (flipSign) amount = -amount;
+      out.push({ date, desc: String(r[map.desc] ?? '').replace(/\s+/g, ' ').trim() || 'Transaction', amount: r2(amount) });
+    }
+    return out;
+  }
+  const txKey = t => `${t.date}|${r2(t.amount)}|${(t.desc || '').toLowerCase()}`;
+  /* Add new transactions, skipping ones already there (same date, amount and description). */
+  function mergeTransactions(existing, incoming) {
+    const seen = new Map(); for (const t of existing) seen.set(txKey(t), (seen.get(txKey(t)) || 0) + 1);
+    const added = [];
+    for (const t of incoming) { const k = txKey(t); if (seen.get(k)) { seen.set(k, seen.get(k) - 1); continue; } added.push(t); }
+    return added;
+  }
+  const CATEGORIES = ['Groceries', 'Dining out', 'Gas & transport', 'Shopping', 'Bills & utilities', 'Health', 'Entertainment', 'Personal care', 'Kids & pets', 'Gifts & giving', 'Other', 'Income', 'Transfer'];
+  const KEYWORDS = [
+    ['Groceries', /grocer|supermarket|kroger|safeway|aldi|whole foods|trader joe|publix|wegmans|heb\b|food lion|costco|sam'?s club|market/i],
+    ['Dining out', /restaurant|cafe|coffee|starbucks|dunkin|mcdonald|burger|pizza|taco|chipotle|subway|grill|bar\b|diner|doordash|uber ?eats|grubhub|kitchen|bakery/i],
+    ['Gas & transport', /shell|exxon|chevron|\bbp\b|mobil|gas|fuel|uber(?! ?eats)|lyft|parking|toll|transit|metro|airline|delta|united|southwest/i],
+    ['Bills & utilities', /electric|energy|power|water|utility|comcast|xfinity|verizon|at&t|t-mobile|spectrum|internet|insurance|rent|mortgage|netflix|spotify|hulu|disney\+?|subscription/i],
+    ['Health', /pharmacy|cvs|walgreens|rite aid|doctor|clinic|dental|hospital|medical|vision|health/i],
+    ['Shopping', /amazon|target|walmart|best buy|ebay|etsy|home depot|lowe'?s|ikea|store|shop|mall/i],
+    ['Entertainment', /movie|cinema|theat|steam|playstation|xbox|nintendo|ticket|concert|museum|game/i],
+    ['Personal care', /salon|barber|spa|nail|beauty|gym|fitness/i],
+    ['Kids & pets', /petco|petsmart|vet\b|veterinar|daycare|school|toys/i],
+    ['Gifts & giving', /donat|charity|church|gift/i],
+    ['Transfer', /transfer|xfer|zelle|venmo|paypal|cash app|atm|withdrawal|payment thank you|autopay/i]
+  ];
+  const ruleKey = d => String(d || '').toLowerCase().replace(/[#*]?\d[\d\s#*-]*/g, ' ').replace(/[^a-z& ]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 3).join(' ');
+  function categorize(t, rules) {
+    const k = ruleKey(t.desc); if (rules && rules[k]) return rules[k];
+    if (t.amount > 0) return /transfer|xfer|zelle|venmo|refund/i.test(t.desc) ? 'Transfer' : 'Income';
+    for (const [c, re] of KEYWORDS) if (re.test(t.desc)) return c;
+    return 'Other';
+  }
+  function spendingByCategory(txns, from, to) {
+    const out = {}; let total = 0;
+    for (const t of txns) {
+      if (t.amount >= 0 || t.category === 'Transfer' || t.category === 'Income') continue;
+      if (toDay(t.date) < toDay(from) || toDay(t.date) > toDay(to)) continue;
+      out[t.category || 'Other'] = r2((out[t.category || 'Other'] || 0) - t.amount); total -= t.amount;
+    }
+    return { byCategory: Object.entries(out).sort((a, b) => b[1] - a[1]), total: r2(total) };
+  }
+  /* Goal pace from its saved-over-time history: average per day, projected finish date. */
+  function goalPace(goal, now) {
+    now = now || todayLocal();
+    const h = (goal.history || []).filter(x => x.date <= now).sort((a, b) => a.date.localeCompare(b.date));
+    const saved = goal.saved || 0, left = Math.max(0, goal.target - saved);
+    if (left === 0) return { done: true, finish: h.length ? h.at(-1).date : now };
+    if (h.length < 2) return { done: false, finish: null };
+    const days = toDay(h.at(-1).date) - toDay(h[0].date), gained = h.at(-1).saved - h[0].saved;
+    if (days < 7 || gained <= 0) return { done: false, finish: null };
+    const perDay = gained / days, finish = addDays(now, Math.ceil(left / perDay));
+    return { done: false, perMonth: r2(perDay * 30.44), finish, onTrack: goal.targetDate ? toDay(finish) <= toDay(goal.targetDate) : null };
+  }
+
+  const api = { parseCSV, parseAmount, parseDate, guessColumns, toTransactions, mergeTransactions, categorize, ruleKey, spendingByCategory, goalPace, CATEGORIES, debtSummary, debtPayoff, expectedDates, incomeStats, paychecksPerMonth, monthlyMin, occurrences, simulate, buildPlan, applyItem, nextPayday, payDates, allPaydays, paychecksBefore, nextDue, addDays, addMonths, toDay, todayLocal, r2 };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CashflowEngine = api;
 })(typeof window !== 'undefined' ? window : this);

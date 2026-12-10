@@ -15,7 +15,8 @@ let lockKey = null, lockSalt = null, locked = false, hiddenAt = 0;
 let state = migrate(load());
 function migrate(s) {
   if (!s) return s;
-  s.expected = s.expected || [];
+  s.expected = s.expected || []; s.transactions = s.transactions || []; s.catRules = s.catRules || {};
+  for (const g of s.goals || []) if (!g.history) g.history = [{ date: E.todayLocal(), saved: g.saved || 0 }];
   if (!s.incomeLog) s.incomeLog = (s.paychecks || []).map(p => ({ id: p.id, date: p.date, amount: p.amount, source: p.source, sourceName: (s.incomes.find(i => i.id === p.source) || {}).name || 'Paycheck' }));
   return s;
 }
@@ -28,7 +29,14 @@ function save() {
   const key = lockKey, salt = lockSalt; // encrypt in order so a slow save never overwrites a newer one
   saving = saving.then(() => C.encryptWithKey(key, salt, text)).then(box => { if (lockKey === key) localStorage.setItem(KEY, JSON.stringify(box)); }).catch(() => {});
 }
-function set(fn) { fn(state); save(); render(); }
+function set(fn) {
+  fn(state);
+  if (state) for (const g of state.goals) { // remember savings over time for goal charts
+    g.history = g.history || []; const last = g.history.at(-1), t = today();
+    if (!last || last.saved !== (g.saved || 0)) { if (last && last.date === t) last.saved = g.saved || 0; else g.history.push({ date: t, saved: g.saved || 0 }); }
+  }
+  save(); render();
+}
 
 const KIND = { spend: 'Spending money', bill: 'Bill due before next payday', catchup: 'Overdue, catching up', setaside: 'Saving ahead', goal: 'Goal', debt: 'Extra debt payment', extra: 'Left over' };
 const REPEAT = { monthly: 'Monthly', weekly: 'Weekly', biweekly: 'Every 2 weeks', quarterly: 'Every 3 months', yearly: 'Yearly', once: 'One time' };
@@ -53,6 +61,10 @@ const IC = {
 const ico = k => `<span class="ico k-${k}">${IC[k]}</span>`;
 const TABS = [['home', 'Home'], ['plan', 'Plan'], ['ahead', 'Ahead'], ['bills', 'Bills'], ['goals', 'Goals'], ['more', 'More']];
 
+function sampleTx(A) {
+  const list = [['KROGER #412', -86.4, 1], ['STARBUCKS 1182', -6.25, 1], ['SHELL OIL 5521', -41.1, 2], ['CHIPOTLE 0921', -13.8, 3], ['AMAZON MKTPLACE', -29.99, 4], ['NETFLIX.COM', -15.49, 5], ['KROGER #412', -64.15, 7], ['CVS PHARMACY 22', -18.6, 8], ['AMC THEATRES', -24, 9], ['TRADER JOES 118', -52.3, 10], ['UBER EATS', -27.4, 12], ['SHELL OIL 5521', -38.9, 13], ['TARGET 0044', -47.25, 15], ['KROGER #412', -91.05, 17], ['GREAT CLIPS', -22, 19], ['STARBUCKS 1182', -5.75, 20], ['DOORDASH', -31.2, 23], ['SHELL OIL 5521', -44, 26], ['KROGER #412', -73.4, 28], ['PETSMART 77', -35.6, 31], ['TARGET 0044', -21.8, 33], ['STARBUCKS 1182', -6.25, 35], ['KROGER #412', -68.9, 38], ['PIZZA HUT 441', -24.5, 40]];
+  return list.map(([desc, amount, ago]) => { const t = { id: uid(), date: A(-ago), desc, amount }; t.category = E.categorize(t); return t; });
+}
 function sample() {
   const d = today(), A = n => E.addDays(d, n);
   const st = { ...blank(), balance: 200,
@@ -65,10 +77,13 @@ function sample() {
     goals: [{ id: uid(), name: 'Emergency fund', target: 1000, saved: 0, targetDate: A(140) },
             { id: uid(), name: 'Vacation', target: 2000, saved: 0, fixed: 50 }], sample: true,
     expected: [{ id: uid(), name: 'Tax refund', total: 800, received: 0, perPayment: 0, repeat: 'once', nextDate: A(21) }],
+    transactions: sampleTx(A),
     incomeLog: Array.from({ length: 52 }, (_, i) => ({ id: uid(), date: A(-14 * (i + 1)), amount: i < 26 ? 1500 : 1400, source: 'job', sourceName: 'Main job' })) };
   st.bills.push({ id: uid(), name: 'Store card', amount: 25, due: A(18), repeat: 'monthly', isDebt: true, debtBalance: 450, rate: 26 },
     { id: uid(), name: 'Credit card', amount: 75, due: A(22), repeat: 'monthly', isDebt: true, debtBalance: 2400, rate: 22.9 });
   st.settings.extraDebt = 20;
+  st.goals[0].saved = 300; st.goals[0].history = [{ date: A(-70), saved: 0 }, { date: A(-56), saved: 50 }, { date: A(-42), saved: 120 }, { date: A(-28), saved: 180 }, { date: A(-14), saved: 240 }, { date: A(-1), saved: 300 }];
+  st.goals[1].saved = 250; st.goals[1].history = [{ date: A(-56), saved: 50 }, { date: A(-28), saved: 150 }, { date: A(-1), saved: 250 }];
   return st;
 }
 
@@ -105,6 +120,7 @@ function home() {
   const row = o => { const late = E.toDay(o.due) < t0; return `<div class="row${late ? ' short' : ''}">${ico(late ? 'catchup' : o.b.isDebt ? 'debt' : 'bill')}<div class="grow"><b>${esc(o.b.name)}</b><span class="tag">${late ? 'Overdue since ' : 'Due '}${nice(o.due)}${late ? '' : ` · in ${E.toDay(o.due) - t0 === 0 ? 'today' : (E.toDay(o.due) - t0) + ' day' + (E.toDay(o.due) - t0 === 1 ? '' : 's')}`.replace('in today', 'today')}</span></div><span class="money">${fmt(o.amount)}</span></div>`; };
   const section = (title, list, empty) => `<div class="sechead"><h2>${title}</h2>${list.length ? `<span class="money mute">${fmt(E.r2(list.reduce((a, o) => a + o.amount, 0)))}</span>` : ''}</div>` +
     (list.length ? `<div class="card list">${list.map(row).join('')}</div>` : `<div class="card"><p class="mute small" style="margin:0">${empty}</p></div>`);
+  h += spendCard();
   h += section('Next 7 days', band(-Infinity, 7), 'Nothing due this week.');
   h += section('In 8 to 14 days', band(7, 14), 'Nothing due next week.');
   h += section('In 15 to 30 days', band(14, 30), 'Nothing due in this stretch.');
@@ -203,9 +219,37 @@ function listScreen(title, intro, items, rowFn, addLabel, addAct) {
 const bills = () => debtCard() + listScreen('Bills', 'Top of the list is paid first when money is tight. Use the arrows to change the order.',
   state.bills.filter(b => b.active !== false), (b, i, arr) => `<div class="row edit">${ico(b.isDebt ? 'debt' : 'bill')}<div class="grow"><b>${i + 1}. ${esc(b.name)}</b><span class="tag">${REPEAT[b.repeat] || ''}, next due ${nice(b.due)}${b.isDebt ? `, debt balance ${fmt(b.debtBalance || 0)}` : ''}${state.setAside[b.id] ? `, ${fmt(state.setAside[b.id])} saved` : ''}</span></div><span class="money">${fmt(b.amount)}</span>
   <button class="icon" aria-label="Move ${esc(b.name)} up" data-up="${b.id}" ${i ? '' : 'disabled'}>↑</button><button class="icon" aria-label="Move ${esc(b.name)} down" data-down="${b.id}" ${i < arr.length - 1 ? '' : 'disabled'}>↓</button><button class="icon" aria-label="Edit ${esc(b.name)}" data-edit-bill="${b.id}">✎</button></div>`, 'Add bill or debt', 'addbill');
-const goals = () => listScreen('Goals', 'Goals get money after spending money and bills. Top of the list goes first.',
-  state.goals.filter(g => g.active !== false), (g, i, arr) => `<div class="row">${ico('goal')}<div class="grow"><b>${esc(g.name)}</b><span class="tag">${fmt(g.saved || 0)} of ${fmt(g.target)}${g.targetDate ? ', by ' + nice(g.targetDate) : `, ${fmt(g.fixed || 0)} per paycheck`}</span><div class="bar"><i style="width:${Math.min(100, Math.round(100 * (g.saved || 0) / g.target))}%"></i></div></div>
-  <button class="icon" aria-label="Move ${esc(g.name)} up" data-gup="${g.id}" ${i ? '' : 'disabled'}>↑</button><button class="icon" aria-label="Edit ${esc(g.name)}" data-edit-goal="${g.id}">✎</button></div>`, 'Add goal', 'addgoal');
+function goals() {
+  const list = state.goals.filter(g => g.active !== false);
+  let h = `<h1>Goals</h1><p class="mute small">Goals get money after spending money and bills. Top of the list goes first.</p>`;
+  if (!list.length) return h + `<div class="card"><p class="mute" style="margin:0">Nothing here yet.</p></div><div class="actions"><button data-act="addgoal">+ Add goal</button></div>`;
+  const tot = list.reduce((a, g) => a + (g.saved || 0), 0), totT = list.reduce((a, g) => a + g.target, 0);
+  h += `<div class="stats"><div class="stat"><span>Saved toward goals</span><b class="money">${fmt(E.r2(tot))}</b></div><div class="stat"><span>Still to go</span><b class="money">${fmt(E.r2(Math.max(0, totT - tot)))}</b></div></div>`;
+  h += list.map((g, i) => {
+    const pct = Math.min(100, Math.round(100 * (g.saved || 0) / g.target)), pace = E.goalPace(g, today());
+    const paceText = pace.done ? 'Reached. Nice work.' : pace.finish ? `At this pace: ${monYr(pace.finish)}${pace.onTrack === true ? ' · on track' : pace.onTrack === false ? ` · behind target (${nice(g.targetDate)})` : ''}` : 'Your pace shows once you’ve saved over a few weeks.';
+    return `<div class="card goal"><div class="row" style="border:0;padding:0">${ring(pct)}<div class="grow"><b style="font-size:17px">${esc(g.name)}</b><span class="tag">${fmt(g.saved || 0)} of ${fmt(g.target)}${g.targetDate ? ' by ' + nice(g.targetDate) + ', ' + g.targetDate.slice(0, 4) : `, ${fmt(g.fixed || 0)} per paycheck`}</span>
+      <span class="tag" style="color:${pace.onTrack === false ? 'var(--red)' : 'var(--brand)'};font-weight:600">${paceText}</span></div>
+      <button class="icon" aria-label="Move ${esc(g.name)} up" data-gup="${g.id}" ${i ? '' : 'disabled'}>↑</button><button class="icon" aria-label="Edit ${esc(g.name)}" data-edit-goal="${g.id}">✎</button></div>${goalChart(g, pace)}</div>`;
+  }).join('');
+  return h + `<div class="actions"><button data-act="addgoal">+ Add goal</button></div>`;
+}
+function ring(pct) {
+  const r = 26, c = 2 * Math.PI * r;
+  return `<svg class="ring" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="${pct}% saved"><circle cx="32" cy="32" r="${r}" fill="none" stroke="var(--line)" stroke-width="7"/><circle cx="32" cy="32" r="${r}" fill="none" stroke="var(--brand)" stroke-width="7" stroke-linecap="round" stroke-dasharray="${(c * pct / 100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 32 32)"/><text x="32" y="37" text-anchor="middle" font-size="14" font-weight="700" fill="currentColor">${pct}%</text></svg>`;
+}
+function goalChart(g, pace) {
+  const h = (g.history || []).filter(x => x.date <= today()); if (h.length < 2) return '';
+  const end = pace.finish && !pace.done ? pace.finish : (g.targetDate && g.targetDate > h.at(-1).date ? g.targetDate : h.at(-1).date);
+  const x0 = E.toDay(h[0].date), x1 = Math.max(E.toDay(end), x0 + 1), W = 300, H = 90, P = 6;
+  const X = d => P + (E.toDay(d) - x0) / (x1 - x0) * (W - 2 * P), Y = v => H - P - v / g.target * (H - 2 * P);
+  const pts = h.map(p => `${X(p.date).toFixed(1)},${Y(Math.min(p.saved, g.target)).toFixed(1)}`).join(' ');
+  const last = h.at(-1);
+  const proj = pace.finish && !pace.done ? `<line x1="${X(last.date)}" y1="${Y(last.saved)}" x2="${X(pace.finish)}" y2="${Y(g.target)}" stroke="var(--brand)" stroke-width="2" stroke-dasharray="4 4" opacity=".6"/>` : '';
+  const tgt = g.targetDate && E.toDay(g.targetDate) <= x1 ? `<line x1="${X(g.targetDate)}" x2="${X(g.targetDate)}" y1="${P}" y2="${H - P}" stroke="var(--mute)" stroke-width="1" stroke-dasharray="2 3"/>` : '';
+  return `<svg class="gchart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(g.name)} saved over time"><line x1="${P}" x2="${W - P}" y1="${Y(g.target)}" y2="${Y(g.target)}" stroke="var(--line)" stroke-width="1"/>${tgt}<polygon points="${X(h[0].date)},${H - P} ${pts} ${X(last.date)},${H - P}" fill="var(--brand)" opacity=".1"/><polyline points="${pts}" fill="none" stroke="var(--brand)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>${proj}<circle cx="${X(last.date)}" cy="${Y(last.saved)}" r="4" fill="var(--brand)"/></svg>
+  <div class="gaxis small mute"><span>${nice(h[0].date)}</span><span>${pace.finish && !pace.done ? 'Goal ' + monYr(pace.finish) : 'Today'}</span></div>`;
+}
 const incomeCard = () => (state.incomes.length ? `<div class="card list">${state.incomes.map(incRow).join('')}</div>` : '<div class="card"><p class="mute" style="margin:0">Add each source of money and how often it arrives.</p></div>') + '<div class="actions"><button data-act="addinc">+ Add income</button></div>';
 const income = () => listScreen('Income', 'Add each source of money and how often it arrives. Cashflow uses this to find your next payday.',
   state.incomes, i => incRow(i));
@@ -215,7 +259,8 @@ function more() {
   const s = state.settings, age = state.lastBackup ? Math.floor(E.toDay(today()) - E.toDay(state.lastBackup)) : null;
   return `<h1>More</h1><h2>Income</h2>${incomeCard()}
   <a class="card row" href="#history" style="text-decoration:none;color:inherit;padding:14px 18px">${ico('extra')}<div class="grow"><b>Income history</b><span class="tag">This month ${fmt(E.incomeStats(state.incomeLog, today()).thisMonth)} · this year ${fmt(E.incomeStats(state.incomeLog, today()).thisYear)}</span></div><span class="mute" aria-hidden="true">›</span></a>
-  <h2>Money owed to you</h2>${expectedCard()}<h2>Backup</h2>
+  <h2>Money owed to you</h2>${expectedCard()}
+  <h2>Spending</h2><a class="card row" href="#spending" style="text-decoration:none;color:inherit;padding:14px 18px">${ico('debt')}<div class="grow"><b>Spending and categories</b><span class="tag">Add spending by hand or import a CSV statement you downloaded</span></div><span class="mute" aria-hidden="true">›</span></a><h2>Backup</h2>
   <div class="card"><p class="small mute">${age === null ? '<b style="color:var(--red)">No backup yet.</b> ' : `Last backup ${nice(state.lastBackup)}${age ? ` (${age} day${age === 1 ? '' : 's'} ago)` : ', today'}. `}Your data lives only on this device. Keep a backup file somewhere safe, like iCloud Drive or Google Drive. You can protect it with a password.</p><div class="actions" style="margin-top:4px"><button data-act="backup">Back up now</button><button class="ghost" data-act="import">Restore</button></div></div>
   <h2>App lock</h2><div class="card">${lockKey ? `<p class="small mute"><b style="color:var(--brand)">On.</b> A PIN is needed to open Cashflow, and your data is stored encrypted on this device. It locks again after a minute in the background.</p><div class="actions" style="margin-top:4px"><button class="ghost" data-act="locknow">Lock now</button><button class="danger" data-act="lockoff">Turn off</button></div>` : `<p class="small mute">Ask for a PIN when Cashflow opens, and keep your data encrypted on this device.</p><button data-act="lockon">Set a PIN</button>`}</div>
   <h2>Settings</h2><form id="settings" class="card grid2">
@@ -381,6 +426,84 @@ function calendar() {
   ${sel.length ? `<div class="card list">${sel.map(e => `<div class="row">${ico({ pay: 'spend', exp: 'setaside', bill: 'bill', debt: 'debt' }[e.k])}<div class="grow"><b>${esc(e.name)}</b><span class="tag">${label[e.k]}</span></div><span class="money"${e.k === 'pay' || e.k === 'exp' ? ' style="color:var(--brand)"' : ''}>${e.k === 'pay' || e.k === 'exp' ? '+' : ''}${fmt(e.amount)}</span></div>`).join('')}</div>` : '<div class="card"><p class="mute small" style="margin:0">Nothing on this day.</p></div>'}`;
 }
 
+
+/* ---------- phase 5: spending, categories, CSV import ---------- */
+let spendMonth = null;
+function spendCard() {
+  const cur = state.paychecks.at(-1);
+  if (!state.transactions.length) return `<a class="card row" href="#spending" style="text-decoration:none;color:inherit;padding:14px 18px">${ico('debt')}<div class="grow"><b>Track your spending</b><span class="tag">Add purchases by hand or import a statement file</span></div><span class="mute" aria-hidden="true">›</span></a>`;
+  const from = cur ? cur.date : E.addDays(today(), -13), sp = E.spendingByCategory(state.transactions, from, today());
+  const budget = cur ? cur.plan.spendTotal : null, pct = budget ? Math.min(100, Math.round(100 * sp.total / Math.max(1, budget))) : 0, over = budget !== null && sp.total > budget;
+  return `<a class="card" href="#spending" style="display:block;text-decoration:none;color:inherit"><div style="display:flex;justify-content:space-between;align-items:baseline"><b>Spent since ${cur ? 'payday' : 'two weeks ago'}</b><span class="money" style="${over ? 'color:var(--red)' : ''}">${fmt(sp.total)}${budget !== null ? `<span class="mute" style="font-weight:500"> of ${fmt(budget)}</span>` : ''}</span></div>
+    ${budget !== null ? `<div class="bar${over ? ' over' : ''}" style="height:8px"><i style="width:${pct}%${over ? ';background:var(--red)' : ''}"></i></div>` : ''}
+    <span class="tag" style="margin-top:6px">${sp.byCategory.slice(0, 3).map(([c, v]) => `${esc(c)} ${fmt(v)}`).join(' · ') || 'No spending yet'}</span></a>`;
+}
+const CAT_COLORS = ['#0f766e', '#0e7490', '#2e90fa', '#7a5af8', '#ee46bc', '#f79009', '#12b76a', '#e5484d', '#667085', '#a15c07', '#475467'];
+function spending() {
+  spendMonth = spendMonth || today().slice(0, 7);
+  const [y, m] = spendMonth.split('-').map(Number), from = `${spendMonth}-01`, to = E.addDays(E.addMonths(from, 1, 1), -1);
+  const sp = E.spendingByCategory(state.transactions, from, to), max = Math.max(1, ...sp.byCategory.map(x => x[1]));
+  const prev = E.spendingByCategory(state.transactions, E.addMonths(from, -1, 1), E.addDays(from, -1)).total;
+  let h = `<p class="small" style="margin:8px 4px 0"><a href="#home" style="color:var(--brand);font-weight:600;text-decoration:none">‹ Home</a></p><h1>Spending</h1>
+  <div class="actions" style="margin-top:6px"><button data-act="addtx">+ Add spending</button><button class="ghost" data-act="importcsv">Import CSV</button></div>
+  <div class="card" style="padding:14px"><div class="calhead"><button class="icon" data-smonth="-1" aria-label="Previous month">‹</button><b>${new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</b><button class="icon" data-smonth="1" aria-label="Next month">›</button></div>
+  <div style="text-align:center;margin:6px 0 4px"><div class="big" style="font-size:40px;color:var(--ink)">${fmt(sp.total)}</div><span class="small mute">${prev ? `${sp.total <= prev ? fmt(E.r2(prev - sp.total)) + ' less' : fmt(E.r2(sp.total - prev)) + ' more'} than last month` : 'spent this month'}</span></div>`;
+  if (sp.byCategory.length) h += `<div class="stackbar">${sp.byCategory.map(([c, v], i) => `<i style="width:${(100 * v / sp.total).toFixed(2)}%;background:${CAT_COLORS[i % CAT_COLORS.length]}" title="${esc(c)}"></i>`).join('')}</div>` +
+    sp.byCategory.map(([c, v], i) => `<div class="row" style="padding:10px 0"><i class="dot" style="width:10px;height:10px;background:${CAT_COLORS[i % CAT_COLORS.length]}"></i><div class="grow"><b>${esc(c)}</b><div class="bar" style="margin-top:4px"><i style="width:${Math.round(100 * v / max)}%;background:${CAT_COLORS[i % CAT_COLORS.length]}"></i></div></div><span class="money">${fmt(v)}</span><span class="small mute" style="width:38px;text-align:right">${Math.round(100 * v / sp.total)}%</span></div>`).join('');
+  else h += `<p class="mute small" style="text-align:center">No spending recorded this month.</p>`;
+  h += `</div>`;
+  const tx = state.transactions.filter(t => t.date >= from && t.date <= to).sort((a, b) => b.date.localeCompare(a.date) || 0);
+  if (tx.length) h += `<h2>Transactions</h2><p class="small mute" style="margin:0 4px 8px">Change a category and Cashflow remembers it for that store next time.</p><div class="card list">${tx.map(t => `<div class="row"><div class="grow"><b style="font-size:15px">${esc(t.desc)}</b><span class="tag">${nice(t.date)}</span>
+    <select class="catsel" data-txcat="${t.id}" aria-label="Category for ${esc(t.desc)}">${E.CATEGORIES.map(c => `<option ${c === t.category ? 'selected' : ''}>${c}</option>`).join('')}</select></div><span class="money"${t.amount > 0 ? ' style="color:var(--brand)"' : ''}>${t.amount > 0 ? '+' : ''}${fmt(Math.abs(t.amount))}</span><button class="icon" aria-label="Delete ${esc(t.desc)}" data-deltx="${t.id}">×</button></div>`).join('')}</div>`;
+  return h + `<p class="small mute" style="margin:12px 4px">Spending here is for tracking only. It doesn’t change your balance, so update your balance from Home when you check your bank.</p>`;
+}
+function txForm() {
+  sheet('Add spending', `<div class="grid2"><div>${field('amount', 'Amount ($)', '', 'number', 'required inputmode="decimal"')}</div><div>${field('date', 'Date', today(), 'date', 'required')}</div></div>${field('desc', 'What for', '', 'text', 'required placeholder="Groceries at Kroger"')}` +
+    select('category', 'Category', Object.fromEntries(E.CATEGORIES.filter(c => c !== 'Income' && c !== 'Transfer').map(c => [c, c])), 'Other'),
+    v => set(s => { s.transactions.push({ id: uid(), date: v.date, desc: v.desc.trim(), amount: -num(v.amount), category: v.category, manual: true }); }));
+  $('#f-desc').addEventListener('input', e => { const c = E.categorize({ desc: e.target.value, amount: -1 }, state.catRules); if (c !== 'Other') $('#f-category').value = c; });
+}
+function csvForm() {
+  let rows = null, map = null;
+  sheet('Import a statement (CSV)', `<p class="small mute">Download a CSV file of transactions from your bank’s website, then choose it here. The file is read on this device and never uploaded.</p>
+    <label for="f-csv">CSV file</label><input id="f-csv" type="file" accept=".csv,text/csv,text/plain"><div id="csv-map"></div><p id="csv-msg" class="small" style="color:var(--red)"></p>`, () => {
+      if (!rows) { $('#csv-msg').textContent = 'Choose a file first.'; return false; }
+      const inc = preview(); if (!inc) return false;
+      set(s => { for (const t of inc.added) { t.id = uid(); t.category = E.categorize(t, s.catRules); s.transactions.push(t); } s.lastImport = { date: today(), added: inc.added.length, skipped: inc.skipped }; });
+      spendMonth = inc.added.length ? inc.added.map(t => t.date).sort().at(-1).slice(0, 7) : spendMonth; location.hash = 'spending';
+    });
+  const f = $('#sheet form'), saveBtn = f.querySelector('button:not([type])'); saveBtn.textContent = 'Import'; saveBtn.disabled = true;
+  const colSel = (name, label, val, allowNone) => `<div><label for="m-${name}">${label}</label><select id="m-${name}" data-m="${name}">${allowNone ? `<option value="-1" ${val < 0 ? 'selected' : ''}>(none)</option>` : ''}${rows[0].map((h, i) => `<option value="${i}" ${i === val ? 'selected' : ''}>${map.hasHeader ? esc(h || `Column ${i + 1}`) : `Column ${i + 1} (e.g. ${esc(String(h).slice(0, 18))})`}</option>`).join('')}</select></div>`;
+  function preview() {
+    const flip = $('#m-sign')?.value === 'positive';
+    const all = E.toTransactions(rows, map, flip), added = E.mergeTransactions(state.transactions, all);
+    const box = $('#csv-prev'); if (!box) return null;
+    if (!all.length) { box.innerHTML = '<p class="small" style="color:var(--red)">No transactions found with these columns. Try different choices above.</p>'; saveBtn.disabled = true; return null; }
+    saveBtn.disabled = !added.length;
+    box.innerHTML = `<p class="small"><b>${added.length}</b> new transaction${added.length === 1 ? '' : 's'}${all.length - added.length ? `, ${all.length - added.length} already imported (skipped)` : ''}.</p><div class="card list" style="margin:8px 0">${all.slice(0, 5).map(t => `<div class="row" style="padding:8px 0"><div class="grow"><b style="font-size:14px">${esc(t.desc)}</b><span class="tag">${nice(t.date)}, ${t.date.slice(0, 4)} · ${E.categorize(t, state.catRules)}</span></div><span class="money" style="font-size:14px">${t.amount > 0 ? '+' : ''}${fmt(t.amount)}</span></div>`).join('')}</div><p class="small mute">Check that purchases show as minus amounts. If they don’t, change “Purchases show as”.</p>`;
+    return { added, skipped: all.length - added.length };
+  }
+  function draw() {
+    const split = map.amount < 0;
+    $('#csv-map').innerHTML = `<div class="grid2">${colSel('date', 'Date column', map.date)}${colSel('desc', 'Description column', map.desc)}${split ? colSel('debit', 'Money out column', map.debit) + colSel('credit', 'Money in column', map.credit, true) : colSel('amount', 'Amount column', map.amount)}
+      <div><label for="m-order">Date style</label><select id="m-order" data-m="order"><option value="MDY" ${map.order === 'MDY' ? 'selected' : ''}>Month first (12/31)</option><option value="DMY" ${map.order === 'DMY' ? 'selected' : ''}>Day first (31/12)</option></select></div>
+      ${split ? '' : `<div><label for="m-sign">Purchases show as</label><select id="m-sign"><option value="negative">Minus amounts (-25.00)</option><option value="positive">Plus amounts (25.00)</option></select></div>`}</div>
+      <label class="check" style="margin-top:10px"><input type="checkbox" id="m-split" ${split ? 'checked' : ''}> Money in and out are in separate columns</label><div id="csv-prev"></div>`;
+    $('#csv-map').onchange = e => {
+      const k = e.target.dataset.m;
+      if (e.target.id === 'm-split') { if (e.target.checked) { map.debit = map.amount >= 0 ? map.amount : 0; map.credit = -1; map.amount = -1; } else { map.amount = map.debit >= 0 ? map.debit : 0; map.debit = map.credit = -1; } return draw(); }
+      if (k) map[k] = k === 'order' ? e.target.value : Number(e.target.value);
+      preview();
+    };
+    preview();
+  }
+  $('#f-csv').onchange = async e => {
+    const file = e.target.files[0]; if (!file) return; $('#csv-msg').textContent = '';
+    try { rows = E.parseCSV(await file.text()); if (rows.length < 1 || rows[0].length < 2) throw 0; map = E.guessColumns(rows); draw(); }
+    catch { rows = null; $('#csv-map').innerHTML = ''; $('#csv-msg').textContent = 'That file doesn’t look like a CSV statement.'; }
+  };
+}
+
 /* ---------- forms in a bottom sheet ---------- */
 function sheet(title, fields, onSave, onDelete) {
   $('#sheet').innerHTML = `<div class="sheet"><form><h2 style="margin-top:0">${esc(title)}</h2>${fields}<div class="actions"><button>Save</button><button type="button" class="ghost" data-close>Cancel</button>${onDelete ? '<button type="button" class="danger" data-del>Delete</button>' : ''}</div></form></div>`;
@@ -458,7 +581,7 @@ function backupText() { state.lastBackup = today(); save(); return JSON.stringif
 const ACT = {
   start: () => { state = blank(); save(); location.hash = 'income'; render(); },
   sample: () => { state = migrate(sample()); save(); render(); },
-  log: logForm, fixes: fixesForm, backup: backupForm, lockon: lockOnForm, locknow: lockNow,
+  log: logForm, addtx: () => txForm(), importcsv: () => csvForm(), fixes: fixesForm, backup: backupForm, lockon: lockOnForm, locknow: lockNow,
   lockoff: () => sheet('Turn off app lock?', '<p class="small mute">Cashflow will open without a PIN, and your data will be stored on this device without encryption.</p>', () => { lockKey = null; lockSalt = null; save(); }),
   snooze: () => set(s => { s.backupSnooze = E.addDays(today(), 3); }),
   balance: () => sheet('Update balance', field('bal', 'Total across your accounts right now ($)', state.balance, 'text', 'required inputmode="decimal"'), v => set(s => { s.balance = Number(v.bal) || 0; })),
@@ -478,6 +601,8 @@ document.addEventListener('click', e => {
   const t = e.target.closest('button,[data-act]'); if (!t || t.closest('#sheet')) return;
   const d = t.dataset;
   if (d.act && ACT[d.act]) return ACT[d.act](e);
+  if (d.smonth) { spendMonth = E.addMonths(`${spendMonth}-01`, Number(d.smonth), 1).slice(0, 7); return render(); }
+  if (d.deltx) return set(s => { s.transactions = s.transactions.filter(t => t.id !== d.deltx); });
   if (d.aview) { aheadView = d.aview; return render(); }
   if (d.cal) { const [y, m] = (calMonth || today().slice(0, 7)).split('-').map(Number); calMonth = E.addMonths(`${y}-${String(m).padStart(2, '0')}-01`, Number(d.cal), 1).slice(0, 7); calDay = `${calMonth}-01`; return render(); }
   if (d.day) { calDay = d.day; return render(); }
@@ -491,6 +616,8 @@ document.addEventListener('click', e => {
   if (d.editInc) return incForm(state.incomes.find(i => i.id === d.editInc));
 });
 document.addEventListener('change', e => {
+  const tc = e.target.dataset?.txcat;
+  if (tc) return set(s => { const t = s.transactions.find(x => x.id === tc), k = E.ruleKey(t.desc), cat = e.target.value; s.catRules[k] = cat; for (const x of s.transactions) if (E.ruleKey(x.desc) === k) x.category = cat; });
   const i = e.target.dataset?.tick; if (i === undefined) return;
   set(s => {
     const c = s.paychecks.at(-1), it = c.plan.items[i];
@@ -511,11 +638,11 @@ document.addEventListener('submit', e => {
 
 function render() {
   const tab = (location.hash.slice(1) || 'home');
-  $('#nav').innerHTML = state ? TABS.map(([k, v]) => `<a href="#${k}" class="${k === ({ history: 'more', income: 'more' }[tab] || tab) ? 'on' : ''}">${IC[k]}${v}</a>`).join('') : '';
+  $('#nav').innerHTML = state ? TABS.map(([k, v]) => `<a href="#${k}" class="${k === ({ history: 'more', income: 'more', spending: 'home' }[tab] || tab) ? 'on' : ''}">${IC[k]}${v}</a>`).join('') : '';
   if (locked) { $('#nav').innerHTML = ''; $('#app').innerHTML = lockScreen(); setTimeout(() => $('#u-pin')?.focus(), 0); return; }
   if (!state) { $('#app').innerHTML = welcome(); return; }
   const navTab = { history: 'more', income: 'more' }[tab] || tab;
-  const view = { home, plan, ahead, bills, goals, income, more, history }[tab] || home;
+  const view = { home, plan, ahead, bills, goals, income, more, history, spending }[tab] || home;
   $('#app').innerHTML = view();
 }
 addEventListener('hashchange', render);

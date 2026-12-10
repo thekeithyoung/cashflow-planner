@@ -90,3 +90,30 @@ const after = E.applyItem(pre, ri); assert.strictEqual(after.balance, 100); asse
 const sim4 = E.simulate(state, { from: d0, months: 6 });
 const paid = sim4.reduce((a, r) => a + r.billsPaid, 0); assert.ok(paid > 6000, 'bills keep cycling: ' + paid);
 console.log('regression tests pass');
+// ---- phase 5 ----
+const csv1 = 'Date,Description,Amount\n12/01/2026,"KROGER #123, CINCINNATI",-54.20\n12/02/2026,STARBUCKS 4455,-6.75\n12/03/2026,PAYROLL ACME,1500.00\n12/04/2026,"AMAZON MKTPLACE","(23.10)"\n';
+let rows = E.parseCSV(csv1); assert.strictEqual(rows.length, 5); assert.strictEqual(rows[1][1], 'KROGER #123, CINCINNATI');
+let map = E.guessColumns(rows); assert.deepStrictEqual([map.date, map.desc, map.amount, map.hasHeader], [0, 1, 2, true]);
+let tx = E.toTransactions(rows, map); assert.strictEqual(tx.length, 4); assert.strictEqual(tx[0].amount, -54.2); assert.strictEqual(tx[3].amount, -23.1); assert.strictEqual(tx[0].date, '2026-12-01');
+// debit/credit columns, day-first dates, semicolons
+const csv2 = 'Posting Date;Details;Debit;Credit\n25/11/2026;SHELL OIL 5566;40,00;\n26/11/2026;SALARY;;1.200,50\n';
+rows = E.parseCSV(csv2); map = E.guessColumns(rows); assert.strictEqual(map.order, 'DMY'); assert.ok(map.debit >= 0 && map.credit >= 0);
+tx = E.toTransactions(rows, map); assert.deepStrictEqual(tx.map(t => [t.date, t.amount]), [['2026-11-25', -40], ['2026-11-26', 1200.5]]);
+// no header
+rows = E.parseCSV('2026-12-05,CHIPOTLE 889,12.50\n2026-12-06,TARGET 0001,45.00\n'); map = E.guessColumns(rows); assert.strictEqual(map.hasHeader, false);
+assert.strictEqual(E.toTransactions(rows, map, true)[0].amount, -12.5);
+// dedupe
+const ex1 = [{ date: '2026-12-01', desc: 'KROGER', amount: -5 }];
+assert.strictEqual(E.mergeTransactions(ex1, [{ date: '2026-12-01', desc: 'kroger', amount: -5 }, { date: '2026-12-01', desc: 'KROGER', amount: -5 }]).length, 1);
+// categories + learned rules
+assert.strictEqual(E.categorize({ desc: 'KROGER #123', amount: -5 }), 'Groceries');
+assert.strictEqual(E.categorize({ desc: 'UBER EATS 22', amount: -5 }), 'Dining out');
+assert.strictEqual(E.categorize({ desc: 'UBER TRIP 22', amount: -5 }), 'Gas & transport');
+assert.strictEqual(E.categorize({ desc: 'PAYROLL', amount: 500 }), 'Income');
+assert.strictEqual(E.categorize({ desc: 'JOES PLACE 4411', amount: -5 }, { [E.ruleKey('JOES PLACE 9999')]: 'Dining out' }), 'Dining out');
+const sp = E.spendingByCategory([{ date: '2026-12-01', amount: -50, category: 'Groceries' }, { date: '2026-12-02', amount: -20, category: 'Groceries' }, { date: '2026-12-02', amount: -100, category: 'Transfer' }, { date: '2026-11-02', amount: -9, category: 'Other' }], '2026-12-01', '2026-12-31');
+assert.strictEqual(sp.total, 70); assert.deepStrictEqual(sp.byCategory, [['Groceries', 70]]);
+// goal pace: $100 every 14 days, $600 left -> about 84 days
+const gp = E.goalPace({ target: 1000, saved: 400, targetDate: '2027-06-01', history: [{ date: '2026-10-01', saved: 0 }, { date: '2026-11-26', saved: 400 }] }, '2026-12-01');
+assert.ok(gp.finish > '2027-02-15' && gp.finish < '2027-03-10', gp.finish); assert.strictEqual(gp.onTrack, true);
+console.log('phase 5 tests pass');
