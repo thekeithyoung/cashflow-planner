@@ -36,3 +36,22 @@ const s4 = { ...state, settings: { ...state.settings, extraDebt: 50 }, bills: [.
 p = E.buildPlan(s4, { date: d0, amount: 3000 });
 assert.ok(p.items.find(i => i.kind === 'debt').name.includes('Card B'));
 console.log('all tests pass');
+// ---- phase 2 ----
+const sim = E.simulate(state, { from: d0, months: 6 });
+assert.ok(sim.length >= 12 && sim.length <= 14, 'biweekly paydays in 6 months: ' + sim.length);
+assert.ok(sim.every(r => r.shortBy === 0), 'sample budget never short');
+// a big yearly bill that the income cannot cover shows up as a warning
+const tight = { ...state, bills: [...state.bills, { id: 'tax', name: 'Property tax', amount: 5000, due: E.addDays(d0, 40), repeat: 'yearly' }] };
+const sim2 = E.simulate(tight, { from: d0, months: 6 });
+assert.ok(sim2.some(r => r.short.some(x => x.name === 'Property tax')), 'shortfall flagged ahead');
+// spreading an overdue bill
+const od = { ...state, bills: [{ id: 'x', name: 'Water', amount: 300, due: E.addDays(d0, -5), repeat: 'monthly', spreadOver: 3 }] };
+let pp = E.buildPlan(od, { date: d0, amount: 1500 });
+const ci = pp.items.find(i => i.kind === 'catchup'); assert.strictEqual(ci.gets, 100);
+let od2 = E.applyItem({ ...od, balance: 1700 }, ci);
+assert.strictEqual(od2.bills[0].amount, 200); assert.strictEqual(od2.bills[0].spreadOver, 2);
+assert.strictEqual(E.buildPlan(od2, { date: d0, amount: 1500 }).items.find(i => i.kind === 'catchup').gets, 100);
+// occurrences repeat
+const occ = E.occurrences(state, d0, E.addMonths(d0, 12));
+assert.strictEqual(occ.filter(o => o.bill.id === 'rent').length, 12);
+console.log('phase 2 tests pass');

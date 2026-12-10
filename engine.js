@@ -96,7 +96,10 @@
     const aside = id => (state.setAside || {})[id] || 0;
 
     for (const b of dueSoon) give({ kind: 'bill', ref: b.id, name: b.name, due: b.due }, b.amount - aside(b.id));
-    for (const b of overdue) give({ kind: 'catchup', ref: b.id, name: b.name, due: b.due }, b.amount - aside(b.id));
+    for (const b of overdue) {
+      const n = Math.max(1, b.spreadOver || 1);
+      give({ kind: 'catchup', ref: b.id, name: b.name, due: b.due, note: n > 1 ? `spread over ${n} paychecks` : '' }, (b.amount - aside(b.id)) / n);
+    }
     for (const b of later) {
       const n = paychecksBefore(state, date, b.due);
       give({ kind: 'setaside', ref: b.id, name: b.name, due: b.due, note: `${n} paychecks until due` }, (b.amount - aside(b.id)) / n);
@@ -138,8 +141,12 @@
       if (b.isDebt) b.debtBalance = r2(Math.max(0, (b.debtBalance || 0) - paid));
       if (paid >= b.amount - 0.005) {
         if (b.partialOf) { b.amount = b.partialOf; delete b.partialOf; }
+        delete b.spreadOver;
         const nd = nextDue(b); if (nd) b.due = nd; else b.active = false;
-      } else { b.partialOf = b.partialOf || b.amount; b.amount = r2(b.amount - paid); }
+      } else {
+        b.partialOf = b.partialOf || b.amount; b.amount = r2(b.amount - paid);
+        if (item.kind === 'catchup' && b.spreadOver > 1) b.spreadOver -= 1;
+      }
     } else if (item.kind === 'setaside') {
       s.setAside[item.ref] = r2((s.setAside[item.ref] || 0) + amt);
     } else if (item.kind === 'goal') {
@@ -151,6 +158,50 @@
     }
     return s;
   }
-  const api = { buildPlan, applyItem, nextPayday, payDates, allPaydays, paychecksBefore, nextDue, addDays, addMonths, toDay, todayLocal, r2 };
+  /* Every due date of every active bill between from and to (inclusive), overdue ones included. */
+  function occurrences(state, from, to) {
+    const out = [];
+    for (const b of (state.bills || []).filter(b => b.active !== false)) {
+      let d = b.due;
+      for (let k = 0; d && k < 400 && toDay(d) <= toDay(to); k++) {
+        if (toDay(d) >= toDay(from) || k === 0) out.push({ bill: b, due: d, amount: k ? (b.partialOf || b.amount) : b.amount, overdue: toDay(d) < toDay(from) });
+        d = nextDue({ ...b, due: d });
+      }
+    }
+    return out.sort((a, b) => a.due.localeCompare(b.due));
+  }
+
+  /* Look ahead: play out future paychecks, assuming each income arrives at its usual amount,
+     every planned amount is paid or moved, and spending money is spent. */
+  function simulate(state, opts = {}) {
+    const from = opts.from || todayLocal(), until = addMonths(from, opts.months || 6);
+    let s = JSON.parse(JSON.stringify(state));
+    s.setAside = s.setAside || {};
+    const cur = (s.paychecks || []).at(-1);
+    if (cur && cur.plan) { // finish the current paycheck's plan first
+      cur.plan.items.forEach((it, i) => {
+        if (it.kind === 'spend' || it.kind === 'extra') s.balance = r2(s.balance - it.gets);
+        else if (!(cur.ticked || {})[i] && it.gets > 0) s = applyItem(s, it);
+      });
+    }
+    s.paychecks = [];
+    const rows = [];
+    for (const date of allPaydays(s, from, until)) {
+      const amount = r2((s.incomes || []).filter(inc => payDates(inc, addDays(date, -1), date).length).reduce((a, inc) => a + (inc.amount || 0), 0));
+      const p = buildPlan(s, { date, amount });
+      s.balance = r2((s.balance || 0) + amount);
+      for (const it of p.items) {
+        if (it.kind === 'spend' || it.kind === 'extra') s.balance = r2(s.balance - it.gets);
+        else if (it.gets > 0) s = applyItem(s, it);
+      }
+      const short = p.items.filter(i => (i.kind === 'bill' || i.kind === 'catchup') && i.gets < i.need).map(i => ({ name: i.name, by: r2(i.need - i.gets) }));
+      const paused = p.items.filter(i => (i.kind === 'setaside' || i.kind === 'goal') && i.gets < i.need).map(i => i.name);
+      const spend = p.items.find(i => i.kind === 'spend');
+      rows.push({ date, amount, spendTotal: p.spendTotal, shortBy: p.shortBy, short, paused, spendBelowMin: r2(Math.max(0, spend.need - spend.gets)), billsPaid: r2(p.items.filter(i => ['bill', 'catchup', 'setaside'].includes(i.kind)).reduce((a, i) => a + i.gets, 0)) });
+    }
+    return rows;
+  }
+
+  const api = { occurrences, simulate, buildPlan, applyItem, nextPayday, payDates, allPaydays, paychecksBefore, nextDue, addDays, addMonths, toDay, todayLocal, r2 };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CashflowEngine = api;
 })(typeof window !== 'undefined' ? window : this);

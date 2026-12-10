@@ -18,7 +18,11 @@ Back up regularly from the Backup tab: your data exists only on the device you u
 6. Goals, then extra debt payments (smallest balance first).
 7. Whatever is left is extra spending money.
 
-If a bill comes up short, the app offers to lower spending money for that paycheck.
+If a bill comes up short, the app offers fixes: lower spending money this once, use goal savings, spread the bill over 2 to 4 paychecks, or record a moved due date.
+
+## Looking ahead
+
+The Ahead tab plays out the next 6 months of paychecks (regular income at its usual amount, every plan followed) and flags any payday that will come up short. Home shows a heads-up for the first one. It also shows bill totals for each of the next 12 months, naming quarterly and yearly bills.
 
 ## Files
 

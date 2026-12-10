@@ -23,8 +23,9 @@ const IC = {
   plan: SVG('<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M7 15h3"/>'),
   bills: SVG('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>'),
   goals: SVG('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>'),
+  ahead: SVG('<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>'),
   income: SVG('<path d="M12 19V5M5 12l7-7 7 7"/>'),
-  more: SVG('<path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/>'),
+  more: SVG('<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>'),
   spend: SVG('<rect x="3" y="6" width="18" height="12" rx="3"/><circle cx="12" cy="12" r="2.5"/>'),
   bill: SVG('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>'),
   catchup: SVG('<path d="M12 8v5l3 2"/><circle cx="12" cy="12" r="9"/>'),
@@ -34,7 +35,7 @@ const IC = {
   extra: SVG('<path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z"/>')
 };
 const ico = k => `<span class="ico k-${k}">${IC[k]}</span>`;
-const TABS = [['home', 'Home'], ['plan', 'Plan'], ['bills', 'Bills'], ['goals', 'Goals'], ['income', 'Income'], ['more', 'Backup']];
+const TABS = [['home', 'Home'], ['plan', 'Plan'], ['ahead', 'Ahead'], ['bills', 'Bills'], ['goals', 'Goals'], ['more', 'More']];
 
 function sample() {
   const d = today(), A = n => E.addDays(d, n);
@@ -74,6 +75,8 @@ function home() {
     <div class="sub">${cur ? `From your ${nice(cur.date)} paycheck` : 'Log a paycheck to get your plan'}</div>
     <div class="actions"><button data-act="log">+ Log paycheck</button><button class="ghost" data-act="balance">Update balance</button></div></section>`;
   if (cur && cur.plan.shortBy > 0) h += shortAlert(cur);
+  const warn = lookAhead().find(r => r.shortBy > 0);
+  if (warn) h += `<div class="alert"><b>Heads up: ${nice(warn.date)} paycheck</b>Looks ${fmt(warn.shortBy)} short for ${warn.short.map(x => esc(x.name)).join(', ')}.<div class="actions"><a class="btn" href="#ahead" style="display:inline-flex;align-items:center;text-decoration:none;background:var(--card);color:var(--red);border-color:var(--card)">See the look-ahead</a></div></div>`;
   h += `<div class="stats"><div class="stat"><span>Balance</span><b class="money">${fmt(state.balance)}</b></div><div class="stat"><span>Next payday</span><b>${nice(npd)}</b></div><div class="stat"><span>Saved for later bills</span><b class="money">${fmt(held)}</b></div><div class="stat"><span>Cushion</span><b class="money">${fmt(state.settings.cushion)}</b></div></div>
 `;
   const row = o => { const late = E.toDay(o.due) < t0; return `<div class="row${late ? ' short' : ''}">${ico(late ? 'catchup' : o.b.isDebt ? 'debt' : 'bill')}<div class="grow"><b>${esc(o.b.name)}</b><span class="tag">${late ? 'Overdue since ' : 'Due '}${nice(o.due)}${late ? '' : ` · in ${E.toDay(o.due) - t0 === 0 ? 'today' : (E.toDay(o.due) - t0) + ' day' + (E.toDay(o.due) - t0 === 1 ? '' : 's')}`.replace('in today', 'today')}</span></div><span class="money">${fmt(o.amount)}</span></div>`; };
@@ -88,7 +91,7 @@ function home() {
 function shortAlert(cur) {
   const names = cur.plan.items.filter(i => (i.kind === 'bill' || i.kind === 'catchup') && i.gets < i.need).map(i => esc(i.name)).join(', ');
   return `<div class="alert"><b>Short by ${fmt(cur.plan.shortBy)}</b>${names} can't be fully covered after your spending money.
-  ${cur.plan.suggestedSpend !== null && !cur.lowered ? `<div class="actions"><button class="danger" style="background:var(--card)" data-act="lower">Lower spending to ${fmt(cur.plan.suggestedSpend)} this time</button></div>` : ''}</div>`;
+  <div class="actions"><button class="danger" style="background:var(--card)" data-act="fixes">See ways to fix it</button></div></div>`;
 }
 
 function plan() {
@@ -112,6 +115,63 @@ function plan() {
   return h;
 }
 
+let simCache = null;
+function lookAhead() { const k = JSON.stringify(state) + today(); if (!simCache || simCache.k !== k) simCache = { k, rows: E.simulate(state, { months: 6 }) }; return simCache.rows; }
+const monthName = d => { const [y, m] = d.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'short', year: '2-digit' }).replace(' ', " '"); };
+function ahead() {
+  const rows = lookAhead(), bad = rows.filter(r => r.shortBy > 0), thin = rows.filter(r => !r.shortBy && r.spendBelowMin > 0);
+  const irregular = state.incomes.some(i => i.schedule.type === 'irregular');
+  let h = `<h1>Looking ahead</h1><p class="mute small">The next 6 months, paycheck by paycheck, if each income arrives at its usual amount and you follow each plan.${irregular ? ' Irregular income isn’t counted, since its timing is unknown.' : ''}</p>`;
+  if (!rows.length) return h + `<div class="card"><p class="mute" style="margin:0">Add income with a regular schedule to see the look-ahead.</p></div>`;
+  h += bad.length ? `<div class="alert"><b>${bad.length} paycheck${bad.length > 1 ? 's' : ''} coming up short</b>First on ${nice(bad[0].date)}: ${bad[0].short.map(x => `${esc(x.name)} short ${fmt(x.by)}`).join(', ')}. Adding money or moving a due date now gives you time.</div>`
+    : `<div class="alert ok"><b>All bills covered for 6 months</b>${thin.length ? `${thin.length} paycheck${thin.length > 1 ? 's' : ''} leave less than your minimum spending money.` : 'Every paycheck also covers your minimum spending money.'}</div>`;
+  h += `<div class="card list">` + rows.map(r => `<div class="row${r.shortBy ? ' short' : ''}"><div class="ico k-${r.shortBy ? 'catchup' : 'spend'}" style="font-weight:700;font-size:12px;line-height:1.1;text-align:center">${nice(r.date).replace(' ', '<br>')}</div>
+    <div class="grow"><b>${fmt(r.amount)} in</b>${r.shortBy ? `<span class="pill">Short ${fmt(r.shortBy)}</span>` : r.paused.length ? '<span class="pill paused">Savings paused</span>' : ''}
+    <span class="tag">${fmt(r.billsPaid)} to bills${r.short.length ? ' · short: ' + r.short.map(x => esc(x.name)).join(', ') : ''}${r.paused.length ? ' · paused: ' + r.paused.map(esc).join(', ') : ''}</span></div>
+    <div style="text-align:right"><span class="money">${fmt(r.spendTotal)}</span><span class="tag">to spend</span></div></div>`).join('') + `</div>`;
+  // 12-month bill view
+  const from = today(), occ = E.occurrences(state, from, E.addMonths(from, 12));
+  const months = []; for (let i = 0; i < 12; i++) { const d = E.addMonths(from, i, 1).slice(0, 7); months.push({ key: d, total: 0, big: [] }); }
+  for (const o of occ) { const m = months.find(x => x.key === (o.overdue ? from.slice(0, 7) : o.due.slice(0, 7))); if (!m) continue; m.total += o.amount; if (['quarterly', 'yearly', 'once'].includes(o.bill.repeat)) m.big.push(o); }
+  const max = Math.max(1, ...months.map(m => m.total));
+  h += `<h2>Bills over the next 12 months</h2><div class="card list">` + months.map(m => `<div class="row"><div style="width:58px;flex:none;font-weight:600">${monthName(m.key + '-01')}</div>
+    <div class="grow"><div class="bar" style="margin:0 0 4px;height:10px"><i style="width:${Math.round(100 * m.total / max)}%"></i></div>${m.big.length ? `<span class="tag">Includes ${m.big.map(o => `${esc(o.bill.name)} ${fmt(o.amount)}`).join(', ')}</span>` : ''}</div>
+    <span class="money">${fmt(E.r2(m.total))}</span></div>`).join('') + `</div><p class="small mute" style="margin:8px 4px">Quarterly and yearly bills are named so you can see the big months coming. Cashflow already saves toward them each paycheck.</p>`;
+  return h;
+}
+
+function fixesForm() {
+  const c = state.paychecks.at(-1), p = c.plan;
+  const shortItems = p.items.filter(i => (i.kind === 'bill' || i.kind === 'catchup') && i.gets < i.need);
+  const goalsWith = state.goals.filter(g => g.active !== false && (g.saved || 0) > 0);
+  const spend = p.items.find(i => i.kind === 'spend');
+  let f = `<p class="mute small">Short by ${fmt(p.shortBy)}. Pick any of these. The plan recalculates after each one.</p>`;
+  if (spend.gets > 0) f += `<div class="card"><b>Lower spending money this time</b><p class="small mute">Spend ${fmt(p.suggestedSpend)} instead of ${fmt(spend.gets)} from this paycheck.</p><button type="button" data-fix="lower">Lower to ${fmt(p.suggestedSpend)}</button></div>`;
+  for (const g of goalsWith) { const amt = Math.min(g.saved, p.shortBy); f += `<div class="card"><b>Use ${esc(g.name)} savings</b><p class="small mute">${fmt(g.saved)} saved. Move ${fmt(amt)} back to cover bills.</p><button type="button" class="ghost" data-fix="goal:${g.id}">Use ${fmt(amt)}</button></div>`; }
+  for (const it of shortItems) {
+    const b = state.bills.find(x => x.id === it.ref); if (!b) continue;
+    f += `<div class="card"><b>${esc(b.name)}</b><p class="small mute">${it.kind === 'catchup' ? 'It\u2019s overdue. Spread what\u2019s left over a few paychecks:' : 'Pay part now and the rest over the next few paychecks, or update the date if the company gave you more time:'}</p><div class="actions" style="margin-top:0">` +
+      '<span class="small" style="align-self:center;font-weight:600">Spread over</span>' + [2, 3, 4].map(n => `<button type="button" class="ghost" style="padding:0 16px" data-fix="spread:${b.id}:${n}" aria-label="Spread over ${n} paychecks">${n}</button>`).join('') + '<span class="small mute" style="align-self:center">paychecks</span>' +
+      `</div><div class="actions" style="margin-top:8px"><button type="button" class="ghost" data-fix="due:${b.id}">The due date moved</button></div></div>`;
+  }
+  f += `<p class="small mute">You can also tick a bill that is only partly covered. Cashflow records what you paid and keeps the rest as a catch-up.</p>`;
+  sheet('Ways to fix the shortfall', f, () => {});
+  $('#sheet form .actions:last-child button[type=submit], #sheet form > .actions > button:not([type])')?.remove();
+  $('#sheet form').addEventListener('click', e => {
+    const fx = e.target.closest('[data-fix]')?.dataset.fix; if (!fx) return;
+    const [kind, id, n] = fx.split(':');
+    if (kind === 'due') { const b = state.bills.find(x => x.id === id); close(); return billForm(b); }
+    set(s => {
+      const c = s.paychecks.at(-1);
+      if (kind === 'lower') { c.plan = E.buildPlan(s, c, { alreadyDeposited: true, minSpend: c.plan.suggestedSpend }); c.lowered = true; return; }
+      if (kind === 'goal') { const g = s.goals.find(x => x.id === id); const amt = Math.min(g.saved, c.plan.shortBy); g.saved = E.r2(g.saved - amt); s.balance = E.r2(s.balance + amt); }
+      if (kind === 'spread') { const b = s.bills.find(x => x.id === id); b.spreadOver = Number(n); if (E.toDay(b.due) >= E.toDay(c.date)) b.due = E.addDays(c.date, -1); }
+      c.plan = E.buildPlan(s, c, { alreadyDeposited: true }); c.ticked = {}; c.undo = {}; c.order = [];
+    });
+    close();
+  });
+}
+
 function listScreen(title, intro, items, rowFn, addLabel, addAct) {
   return `<h1>${title}</h1><p class="mute small">${intro}</p>${items.length ? `<div class="card list">${items.map(rowFn).join('')}</div>` : '<div class="card"><p class="mute" style="margin:0">Nothing here yet.</p></div>'}<div class="actions"><button data-act="${addAct}">+ ${addLabel}</button></div>`;
 }
@@ -121,12 +181,14 @@ const bills = () => listScreen('Bills', 'Top of the list is paid first when mone
 const goals = () => listScreen('Goals', 'Goals get money after spending money and bills. Top of the list goes first.',
   state.goals.filter(g => g.active !== false), (g, i, arr) => `<div class="row">${ico('goal')}<div class="grow"><b>${esc(g.name)}</b><span class="tag">${fmt(g.saved || 0)} of ${fmt(g.target)}${g.targetDate ? ', by ' + nice(g.targetDate) : `, ${fmt(g.fixed || 0)} per paycheck`}</span><div class="bar"><i style="width:${Math.min(100, Math.round(100 * (g.saved || 0) / g.target))}%"></i></div></div>
   <button class="icon" aria-label="Move ${esc(g.name)} up" data-gup="${g.id}" ${i ? '' : 'disabled'}>↑</button><button class="icon" aria-label="Edit ${esc(g.name)}" data-edit-goal="${g.id}">✎</button></div>`, 'Add goal', 'addgoal');
+const incomeCard = () => (state.incomes.length ? `<div class="card list">${state.incomes.map(incRow).join('')}</div>` : '<div class="card"><p class="mute" style="margin:0">Add each source of money and how often it arrives.</p></div>') + '<div class="actions"><button data-act="addinc">+ Add income</button></div>';
 const income = () => listScreen('Income', 'Add each source of money and how often it arrives. Cashflow uses this to find your next payday.',
-  state.incomes, i => `<div class="row">${ico('spend')}<div class="grow"><b>${esc(i.name)}</b><span class="tag">${SCHED[i.schedule.type]}${i.variable ? ', amount varies' : ''}</span></div><span class="money">${fmt(i.amount)}</span><button class="icon" aria-label="Edit ${esc(i.name)}" data-edit-inc="${i.id}">✎</button></div>`, 'Add income', 'addinc');
+  state.incomes, i => incRow(i));
+const incRow = i => (`<div class="row">${ico('spend')}<div class="grow"><b>${esc(i.name)}</b><span class="tag">${SCHED[i.schedule.type]}${i.variable ? ', amount varies' : ''}</span></div><span class="money">${fmt(i.amount)}</span><button class="icon" aria-label="Edit ${esc(i.name)}" data-edit-inc="${i.id}">✎</button></div>`);
 
 function more() {
   const s = state.settings, age = state.lastBackup ? Math.floor(E.toDay(today()) - E.toDay(state.lastBackup)) : null;
-  return `<h1>Backup and settings</h1>
+  return `<h1>More</h1><h2>Income</h2>${incomeCard()}<h2>Backup</h2>
   ${age === null || age > 7 ? `<div class="alert small"><b>${age === null ? 'No backup yet' : `Last backup ${age} days ago`}</b>Your data lives only on this device. Save a backup file somewhere safe.</div>` : `<p class="mute">Last backup ${nice(state.lastBackup)}.</p>`}
   <div class="card"><p class="small mute">Your data lives only on this device. Keep a backup file somewhere safe, like iCloud Drive or Google Drive.</p><div class="actions" style="margin-top:4px"><button data-act="export">Save backup file</button><button class="ghost" data-act="copy">Copy backup text</button><button class="ghost" data-act="import">Restore</button></div></div>
   <h2>Settings</h2><form id="settings" class="card grid2">
@@ -202,7 +264,7 @@ function backupText() { state.lastBackup = today(); save(); return JSON.stringif
 const ACT = {
   start: () => { state = blank(); save(); location.hash = 'income'; render(); },
   sample: () => { state = sample(); save(); render(); },
-  log: logForm,
+  log: logForm, fixes: fixesForm,
   balance: () => sheet('Update balance', field('bal', 'Total across your accounts right now ($)', state.balance, 'text', 'required inputmode="decimal"'), v => set(s => { s.balance = Number(v.bal) || 0; })),
   addbill: () => billForm(), addgoal: () => goalForm(), addinc: () => incForm(),
   lower: () => set(s => { const c = s.paychecks.at(-1); const ns = c.plan.suggestedSpend; c.plan = E.buildPlan(s, c, { alreadyDeposited: true, minSpend: ns }); c.lowered = true; }),
@@ -248,7 +310,7 @@ function render() {
   const tab = (location.hash.slice(1) || 'home');
   $('#nav').innerHTML = state ? TABS.map(([k, v]) => `<a href="#${k}" class="${k === tab ? 'on' : ''}"${k === tab ? ' aria-current="page"' : ''}>${IC[k]}${v}</a>`).join('') : '';
   if (!state) { $('#app').innerHTML = welcome(); return; }
-  const view = { home, plan, bills, goals, income, more }[tab] || home;
+  const view = { home, plan, ahead, bills, goals, income, more }[tab] || home;
   $('#app').innerHTML = view();
 }
 addEventListener('hashchange', render);
