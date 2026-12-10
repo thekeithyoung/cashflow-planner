@@ -4,55 +4,92 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cashflow</title>
-<meta name="claude:search" content="Cashflow is an offline paycheck planner. You type in your balance, income, bills and goals, and each payday it tells you how much to put toward each one, protecting a minimum amount of spending money first. It looks like a clean ruled ledger with one large safe-to-spend figure. Also called a paycheck budget, bill planner or zero-based budget tool.">
-<meta name="theme-color" content="#0b5d63">
+<meta name="claude:search" content="Cashflow is an offline paycheck planner. You type in your balance, income, bills and goals, and each payday it tells you how much to put toward each one, protecting a minimum amount of spending money first. It looks like a modern banking app, with a gradient safe-to-spend card, rounded cards and a floating tab bar. Also called a paycheck budget, bill planner or zero-based budget tool.">
+<meta name="theme-color" content="#0f766e">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Libre+Caslon+Text:wght@400;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
-/* VOICE: calm, exact, like a trusted bank statement that talks plainly
-   IDEA: a central bank bulletin ledger: one headline figure, ruled rows beneath
-   PICTURE: the big safe-to-spend figure and the paycheck ledger with fill bars per row
-   COLOUR and TYPE: white, ink #14161a, deep teal #0b5d63, claret for shortfalls; Libre Caslon figures, Inter text
-   LAYOUT: one column up to 760px, bottom tab bar on phones, top tabs on wide screens */
-:root{color-scheme:light dark;--bg:light-dark(#fff,#0d1416);--ink:light-dark(#14161a,#e8eeee);--mute:light-dark(#5b6168,#9aa7a8);--rule:light-dark(#e3e5e8,#22302f);--teal:light-dark(#0b5d63,#5fb8bd);--tint:light-dark(#e7f1f1,#12292b);--red:light-dark(#a3122f,#ff7d8f);--redt:light-dark(#fbe9ec,#33161c);--card:light-dark(#f7f8f8,#121c1d)}
+/* VOICE: friendly, confident, modern fintech
+   IDEA: a phone wallet: one glowing balance card, then stacked rounded cards
+   PICTURE: the gradient safe-to-spend card with a fill ring, and the plan as icon rows with progress bars
+   COLOUR and TYPE: soft grey ground, white cards, deep teal-to-ocean gradient, coral for shortfalls; Plus Jakarta Sans
+   LAYOUT: one column up to 640px, floating pill tab bar at the bottom */
+:root{color-scheme:light dark;--bg:light-dark(#f2f4f7,#0a0e13);--card:light-dark(#fff,#141a22);--ink:light-dark(#101828,#eef2f6);--mute:light-dark(#667085,#98a2b3);--line:light-dark(#eaecf0,#222b36);--brand:light-dark(#0f766e,#2dd4bf);--brand2:#0e7490;--soft:light-dark(#e6f4f1,#10302d);--red:light-dark(#e5484d,#ff6b6b);--redsoft:light-dark(#fff0f0,#3a1618);--amber:light-dark(#b54708,#fdb022);--shadow:light-dark(0 1px 2px rgba(16,24,40,.04),0 0 0 1px #222b36),0 8px 24px light-dark(rgba(16,24,40,.06),rgba(0,0,0,0))}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip;padding-bottom:84px}
-main{max-width:760px;margin:0 auto;padding:clamp(20px,4vw,40px) max(4vw,16px)}
-h1,h2{font-family:"Libre Caslon Text",Georgia,serif;font-weight:400;line-height:1.1;margin:0 0 8px;text-wrap:balance}
-h1{font-size:clamp(28px,6vw,40px)}h2{font-size:24px;margin-top:28px}
-.big{font-family:"Libre Caslon Text",Georgia,serif;font-size:clamp(52px,14vw,88px);line-height:1;color:var(--teal);white-space:nowrap}
-.mute{color:var(--mute)}.small{font-size:14px}
-.money{font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
-nav{position:fixed;bottom:0;left:0;right:0;background:var(--bg);border-top:1px solid var(--rule);display:flex;justify-content:center;z-index:5}
-nav a{flex:1;max-width:120px;text-align:center;padding:10px 4px 14px;color:var(--mute);text-decoration:none;font-size:13px;min-height:56px}
-nav a.on{color:var(--teal);font-weight:600;box-shadow:inset 0 3px 0 var(--teal)}
-@media(min-width:900px){body{padding:64px 0 0}nav{top:0;bottom:auto;border:0;border-bottom:1px solid var(--rule)}nav a{min-height:0;padding:18px 8px}nav a.on{box-shadow:inset 0 -3px 0 var(--teal)}}
-.row{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--rule)}
-.row .grow{flex:1}.row b{font-weight:600}
-.bar{height:6px;background:var(--rule);border-radius:3px;margin-top:6px;overflow:hidden}.bar i{display:block;height:100%;background:var(--teal)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Plus Jakarta Sans",system-ui,sans-serif;overflow-x:clip;padding-bottom:110px;-webkit-font-smoothing:antialiased}
+main{max-width:640px;margin:0 auto;padding:20px 16px}
+h1{font-size:28px;font-weight:800;letter-spacing:-.02em;line-height:1.15;margin:8px 0 4px;text-wrap:balance}
+h2{font-size:17px;font-weight:700;margin:28px 4px 10px}
+p{margin:0 0 12px}.mute{color:var(--mute)}.small{font-size:14px}
+.money{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:700}
+.card{background:var(--card);border-radius:22px;padding:18px;box-shadow:var(--shadow);margin:14px 0}
+.list{padding:6px 16px}
+.hero{background:linear-gradient(135deg,#0f766e 0%,#0e7490 60%,#155e75 100%);color:#fff;border-radius:28px;padding:24px;position:relative;overflow:hidden;box-shadow:0 18px 40px -16px rgba(14,116,144,.55)}
+.hero::after{content:"";position:absolute;right:-60px;top:-60px;width:220px;height:220px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.18),transparent 70%)}
+.hero .label{opacity:.85;font-size:14px;font-weight:500}
+.big{font-size:clamp(44px,13vw,60px);font-weight:800;letter-spacing:-.03em;line-height:1.05;margin:4px 0 2px;font-variant-numeric:tabular-nums}
+.hero .sub{opacity:.8;font-size:14px}
+.hero .actions{position:relative;z-index:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.hero .actions button{padding:0 12px}
+.hero button{background:#fff;color:#0e5b61;border-color:#fff}.hero button.ghost{background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.3)}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0}
+.stat{background:var(--card);border-radius:18px;padding:14px 16px;box-shadow:var(--shadow)}
+.stat span{display:block;font-size:13px;color:var(--mute);font-weight:500}.stat b{font-size:19px}
+.row{display:flex;align-items:center;gap:12px;padding:14px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}.row .grow{flex:1}.row b{font-weight:600}
+.ico{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;flex:none;background:var(--soft);color:var(--brand)}
+.ico svg{width:20px;height:20px}
+.ico.k-spend,.ico.k-extra{background:light-dark(#ecfdf3,#0f2a1c);color:light-dark(#067647,#47cd89)}
+.ico.k-setaside{background:light-dark(#eff8ff,#0c2338);color:light-dark(#175cd3,#53b1fd)}
+.ico.k-goal{background:light-dark(#fef6ee,#33200c);color:var(--amber)}
+.ico.k-debt,.ico.k-catchup{background:var(--redsoft);color:var(--red)}
+.bar{height:6px;background:var(--line);border-radius:99px;margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--brand),#22d3ee)}
 .short .bar i{background:var(--red)}.short .money{color:var(--red)}
-.tag{font-size:12px;color:var(--mute);display:block}
-.alert{background:var(--redt);color:var(--red);border-radius:8px;padding:14px 16px;margin:16px 0}
-.alert b{display:block}.ok{background:var(--tint);color:var(--teal)}
-.card{background:var(--card);border-radius:10px;padding:18px;margin:16px 0}
-button,.btn{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--teal);background:var(--teal);color:#fff;cursor:pointer}
-button.ghost{background:transparent;color:var(--teal)}button.danger{border-color:var(--red);background:transparent;color:var(--red)}
-button.icon{min-width:44px;padding:0;background:transparent;color:var(--mute);border-color:var(--rule)}
-button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
-.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
-label{display:block;margin:12px 0 4px;font-size:14px;color:var(--mute)}
-input,select,textarea{font:inherit;font-size:16px;width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--rule);border-radius:8px;background:var(--bg);color:var(--ink)}
-input[type=checkbox]{width:24px;height:24px;min-height:0;accent-color:var(--teal);flex:none}
-.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:0 16px}
-.ticked .grow{text-decoration:line-through;color:var(--mute)}
-.sheet{position:fixed;inset:0;background:rgba(0,0,0,.4);display:flex;align-items:flex-end;justify-content:center;z-index:10}
-.sheet form{background:var(--bg);width:100%;max-width:560px;max-height:92vh;overflow:auto;border-radius:14px 14px 0 0;padding:22px}
-@media(min-width:600px){.sheet{align-items:center}.sheet form{border-radius:14px}}
-.steps{padding-left:22px}.steps li{margin:8px 0}
+.tag{font-size:13px;color:var(--mute);display:block;line-height:1.35}
+.pill{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--redsoft);color:var(--red);margin-left:6px;vertical-align:1px}
+.pill.paused{background:var(--line);color:var(--mute)}
+.alert{background:var(--redsoft);color:var(--red);border-radius:18px;padding:16px;margin:14px 0;font-size:15px}
+.alert b{display:block;font-size:16px;margin-bottom:2px}.ok{background:var(--soft);color:var(--brand)}
+button,.btn{font:inherit;font-size:15px;font-weight:600;min-height:46px;padding:0 20px;border-radius:99px;border:1px solid var(--brand);background:var(--brand);color:light-dark(#fff,#04201d);cursor:pointer;transition:transform .12s}
+button:active{transform:scale(.97)}
+button.ghost{background:var(--card);color:var(--ink);border-color:var(--line)}button.danger{border-color:var(--redsoft);background:var(--redsoft);color:var(--red)}
+.hero button.danger{background:#fff;color:#c0262d}
+button.icon{min-width:40px;min-height:40px;padding:0;background:transparent;color:var(--mute);border:0;border-radius:12px;font-size:17px}
+button.icon:hover{background:var(--line)}button:disabled{opacity:.3}
+button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible,textarea:focus-visible{outline:3px solid color-mix(in srgb,var(--brand) 45%,transparent);outline-offset:2px}
+.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+label{display:block;margin:14px 0 6px;font-size:14px;font-weight:600}
+input,select,textarea{font:inherit;font-size:16px;width:100%;min-height:48px;padding:10px 14px;border:1px solid var(--line);border-radius:14px;background:light-dark(#f9fafb,#0f141b);color:var(--ink)}
+input[type=checkbox]{appearance:none;width:26px;height:26px;min-height:0;padding:0;border-radius:50%;border:2px solid var(--line);background:var(--card);flex:none;cursor:pointer;display:grid;place-items:center}
+input[type=checkbox]:checked{background:var(--brand);border-color:var(--brand)}
+input[type=checkbox]:checked::after{content:"";width:6px;height:11px;border:solid #fff;border-width:0 2.5px 2.5px 0;transform:translateY(-1px) rotate(45deg)}
+label.check{display:flex;gap:10px;align-items:center;font-weight:500}label.check input{border-radius:8px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:0 12px}
+.paused .money{color:var(--mute)}.paused .bar i{background:var(--line)}
+.row .icon{min-width:34px}.row .icon+.icon{margin-left:-8px}
+@media(max-width:420px){.row.edit .ico{display:none}}
+.ticked .grow b{text-decoration:line-through;color:var(--mute)}.ticked .money{color:var(--mute)}
+nav{position:fixed;left:50%;bottom:max(14px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(560px,calc(100% - 24px));display:flex;justify-content:space-between;padding:6px;border-radius:24px;background:light-dark(rgba(255,255,255,.82),rgba(20,26,34,.85));backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 10px 30px -8px rgba(16,24,40,.25),0 0 0 1px var(--line);z-index:5}
+nav:empty{display:none}
+nav a{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 2px;border-radius:18px;color:var(--mute);text-decoration:none;font-size:11px;font-weight:600}
+nav a svg{width:22px;height:22px}
+nav a.on{color:var(--brand);background:var(--soft)}
+.sheet{position:fixed;inset:0;background:rgba(10,14,19,.45);backdrop-filter:blur(2px);display:flex;align-items:flex-end;justify-content:center;z-index:10;animation:fade .15s}
+.sheet form{background:var(--card);width:100%;max-width:560px;max-height:92vh;overflow:auto;border-radius:28px 28px 0 0;padding:12px 20px 28px;animation:up .22s ease-out}
+.sheet form::before{content:"";display:block;width:40px;height:5px;border-radius:9px;background:var(--line);margin:0 auto 14px}
+.sheet h2{margin:0 0 4px;font-size:22px}
+@media(min-width:600px){.sheet{align-items:center}.sheet form{border-radius:28px}}
+@keyframes up{from{transform:translateY(40px);opacity:0}}@keyframes fade{from{opacity:0}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.welcome{text-align:center;padding-top:24px}.welcome .logo{width:72px;height:72px;margin:0 auto 12px;border-radius:22px;box-shadow:0 12px 30px -10px rgba(14,116,144,.6)}
+.steps{list-style:none;padding:0;margin:18px 0;text-align:left;counter-reset:s}
+.steps li{counter-increment:s;display:flex;gap:12px;align-items:center;background:var(--card);border-radius:16px;padding:12px 14px;margin:8px 0;box-shadow:var(--shadow)}
+.steps li::before{content:counter(s);width:28px;height:28px;border-radius:50%;background:var(--soft);color:var(--brand);font-weight:700;display:grid;place-items:center;flex:none;font-size:14px}
+.welcome .actions{justify-content:center}
+.total{display:flex;justify-content:space-between;align-items:center;padding:16px 18px;border-radius:18px;background:var(--soft);color:var(--brand);font-weight:700;margin-top:12px}
 </style>
 </head>
 <body>

@@ -17,7 +17,24 @@ function set(fn) { fn(state); save(); render(); }
 const KIND = { spend: 'Spending money', bill: 'Bill due before next payday', catchup: 'Overdue, catching up', setaside: 'Saving ahead', goal: 'Goal', debt: 'Extra debt payment', extra: 'Left over' };
 const REPEAT = { monthly: 'Monthly', weekly: 'Weekly', biweekly: 'Every 2 weeks', quarterly: 'Every 3 months', yearly: 'Yearly', once: 'One time' };
 const SCHED = { biweekly: 'Every 2 weeks', weekly: 'Weekly', semimonthly: 'Twice a month', monthly: 'Monthly', irregular: 'Irregular' };
-const TABS = [['home', 'Home'], ['plan', 'Paycheck'], ['bills', 'Bills'], ['goals', 'Goals'], ['income', 'Income'], ['more', 'Backup']];
+const SVG = p => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const IC = {
+  home: SVG('<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>'),
+  plan: SVG('<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M7 15h3"/>'),
+  bills: SVG('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>'),
+  goals: SVG('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>'),
+  income: SVG('<path d="M12 19V5M5 12l7-7 7 7"/>'),
+  more: SVG('<path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/>'),
+  spend: SVG('<rect x="3" y="6" width="18" height="12" rx="3"/><circle cx="12" cy="12" r="2.5"/>'),
+  bill: SVG('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>'),
+  catchup: SVG('<path d="M12 8v5l3 2"/><circle cx="12" cy="12" r="9"/>'),
+  setaside: SVG('<path d="M4 7h16v12H4z"/><path d="M8 7V5h8v2M4 12h16"/>'),
+  goal: SVG('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/>'),
+  debt: SVG('<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18M7 15h4"/>'),
+  extra: SVG('<path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z"/>')
+};
+const ico = k => `<span class="ico k-${k}">${IC[k]}</span>`;
+const TABS = [['home', 'Home'], ['plan', 'Plan'], ['bills', 'Bills'], ['goals', 'Goals'], ['income', 'Income'], ['more', 'Backup']];
 
 function sample() {
   const d = today(), A = n => E.addDays(d, n);
@@ -34,10 +51,10 @@ function sample() {
 
 /* ---------- screens ---------- */
 function welcome() {
-  return `<h1>Plan every paycheck, offline</h1>
-  <p>Cashflow tells you how much of each paycheck goes to each bill and goal. Everything stays on this device. Nothing connects to a bank.</p>
-  <ol class="steps"><li>Enter your current balance.</li><li>Add your income and how often it arrives.</li><li>Add your bills in priority order, and any goals.</li><li>When you get paid, log the paycheck and follow the plan.</li></ol>
-  <div class="actions"><button data-act="start">Set up my own</button><button class="ghost" data-act="sample">Try it with sample data</button></div>`;
+  return `<div class="welcome"><img class="logo" src="icon.svg" alt=""><h1>Plan every paycheck</h1>
+  <p class="mute">Cashflow tells you how much of each paycheck goes to each bill and goal. Everything stays on this device. Nothing connects to a bank.</p>
+  <ol class="steps"><li>Enter your current balance</li><li>Add your income and how often it arrives</li><li>Add your bills in priority order, and any goals</li><li>Log each paycheck and follow the plan</li></ol>
+  <div class="actions"><button data-act="start">Set up my own</button><button class="ghost" data-act="sample">Try with sample data</button></div></div>`;
 }
 
 function home() {
@@ -45,68 +62,67 @@ function home() {
   const npd = E.nextPayday(state, today());
   const soon = state.bills.filter(b => b.active !== false && E.toDay(b.due) <= E.toDay(E.addDays(today(), 7))).sort((a, b) => a.due.localeCompare(b.due));
   const held = Object.values(state.setAside).reduce((a, b) => a + b, 0);
-  let h = state.sample ? `<div class="alert ok small">You are looking at sample data. Erase it under Backup when you are ready to enter your own.</div>` : '';
-  if (cur) {
-    h += `<p class="mute">Safe to spend from your ${nice(cur.date)} paycheck</p><div class="big">${fmt(cur.plan.spendTotal)}</div>`;
-    if (cur.plan.shortBy > 0) h += shortAlert(cur);
-  } else h += `<p class="mute">No paycheck logged yet</p><div class="big">${fmt(0)}</div>`;
-  h += `<div class="actions"><button data-act="log">Log a paycheck</button><button class="ghost" data-act="balance">Update balance</button></div>
-  <div class="card grid2"><div><span class="tag">Balance</span><b class="money">${fmt(state.balance)}</b></div><div><span class="tag">Saved for later bills</span><b class="money">${fmt(held)}</b></div><div><span class="tag">Next payday</span><b>${nice(npd)}</b></div><div><span class="tag">Cushion held back</span><b class="money">${fmt(state.settings.cushion)}</b></div></div>
+  let h = state.sample ? `<div class="alert ok small">You're looking at sample data. Erase it under Backup when you're ready for your own.</div>` : '';
+  h += `<section class="hero"><div class="label">Safe to spend</div><div class="big">${fmt(cur ? cur.plan.spendTotal : 0)}</div>
+    <div class="sub">${cur ? `From your ${nice(cur.date)} paycheck` : 'Log a paycheck to get your plan'}</div>
+    <div class="actions"><button data-act="log">+ Log paycheck</button><button class="ghost" data-act="balance">Update balance</button></div></section>`;
+  if (cur && cur.plan.shortBy > 0) h += shortAlert(cur);
+  h += `<div class="stats"><div class="stat"><span>Balance</span><b class="money">${fmt(state.balance)}</b></div><div class="stat"><span>Next payday</span><b>${nice(npd)}</b></div><div class="stat"><span>Saved for later bills</span><b class="money">${fmt(held)}</b></div><div class="stat"><span>Cushion</span><b class="money">${fmt(state.settings.cushion)}</b></div></div>
   <h2>Due in the next 7 days</h2>`;
-  h += soon.length ? soon.map(b => `<div class="row${E.toDay(b.due) < E.toDay(today()) ? ' short' : ''}"><div class="grow"><b>${esc(b.name)}</b><span class="tag">${E.toDay(b.due) < E.toDay(today()) ? 'Overdue since ' : 'Due '}${nice(b.due)}</span></div><span class="money">${fmt(b.amount)}</span></div>`).join('') : `<p class="mute">Nothing due this week.</p>`;
+  h += soon.length ? `<div class="card list">${soon.map(b => { const late = E.toDay(b.due) < E.toDay(today()); return `<div class="row${late ? ' short' : ''}">${ico(late ? 'catchup' : 'bill')}<div class="grow"><b>${esc(b.name)}</b><span class="tag">${late ? 'Overdue since ' : 'Due '}${nice(b.due)}</span></div><span class="money">${fmt(b.amount)}</span></div>`; }).join('')}</div>` : `<div class="card"><p class="mute" style="margin:0">Nothing due this week.</p></div>`;
   return h;
 }
 
 function shortAlert(cur) {
   const names = cur.plan.items.filter(i => (i.kind === 'bill' || i.kind === 'catchup') && i.gets < i.need).map(i => esc(i.name)).join(', ');
   return `<div class="alert"><b>Short by ${fmt(cur.plan.shortBy)}</b>${names} can't be fully covered after your spending money.
-  ${cur.plan.suggestedSpend !== null && !cur.lowered ? `<div class="actions"><button class="danger" data-act="lower">Lower spending to ${fmt(cur.plan.suggestedSpend)} this time</button></div>` : ''}</div>`;
+  ${cur.plan.suggestedSpend !== null && !cur.lowered ? `<div class="actions"><button class="danger" style="background:var(--card)" data-act="lower">Lower spending to ${fmt(cur.plan.suggestedSpend)} this time</button></div>` : ''}</div>`;
 }
 
 function plan() {
   const cur = state.paychecks.at(-1);
-  if (!cur) return `<h1>Paycheck plan</h1><p>Log a paycheck to see where each dollar should go.</p><div class="actions"><button data-act="log">Log a paycheck</button></div>`;
+  if (!cur) return `<h1>Paycheck plan</h1><div class="card"><p class="mute">Log a paycheck to see where each dollar should go.</p><button data-act="log">+ Log paycheck</button></div>`;
   const p = cur.plan, ticked = cur.ticked || {};
-  let h = `<h1>${fmt(cur.amount)} paycheck, ${nice(cur.date)}</h1><p class="mute">After the ${fmt(state.settings.cushion)} cushion and money already saved, ${fmt(p.available)} was available. Next payday ${nice(p.nextPayday)}. Tick each item when you have moved or paid it.</p>`;
+  let h = `<p class="mute small" style="margin:8px 4px 0">${nice(cur.date)} paycheck</p><h1 style="margin-top:0">${fmt(cur.amount)}</h1><p class="mute small">${fmt(p.available)} available after the ${fmt(state.settings.cushion)} cushion and money already saved. Next payday ${nice(p.nextPayday)}. Tick each item once you've paid or moved it.</p>`;
   if (p.shortBy > 0) h += shortAlert(cur);
-  h += p.items.map((it, i) => {
+  h += `<div class="card list">` + p.items.map((it, i) => {
     const pct = it.need > 0 ? Math.round(100 * it.gets / it.need) : 100;
     const isShort = it.gets < it.need, tickable = !['spend', 'extra'].includes(it.kind) && it.gets > 0;
-    const status = it.kind === 'extra' ? '' : isShort ? (it.gets === 0 ? (it.kind === 'bill' || it.kind === 'catchup' ? ` · short ${fmt(it.need)}` : ' · paused') : ` · short ${fmt(it.need - it.gets)}`) : '';
-    return `<div class="row${isShort ? ' short' : ''}${ticked[i] ? ' ticked' : ''}">
-      ${tickable ? `<input type="checkbox" aria-label="Done: ${esc(it.name)}" data-tick="${i}" ${ticked[i] ? 'checked' : ''}>` : '<span style="width:24px;flex:none"></span>'}
-      <div class="grow"><b>${esc(it.name)}</b><span class="tag">${KIND[it.kind]}${it.due ? ', due ' + nice(it.due) : ''}${it.note ? ', ' + esc(it.note) : ''}${status}</span>${it.kind === 'extra' ? '' : `<div class="bar"><i style="width:${pct}%"></i></div>`}</div>
-      <span class="money">${fmt(it.gets)}</span></div>`;
-  }).join('');
-  h += `<div class="row"><span style="width:24px"></span><div class="grow"><b>Total to spend</b></div><b class="money">${fmt(p.spendTotal)}</b></div>`;
+    const isBill = it.kind === 'bill' || it.kind === 'catchup';
+    const pill = it.kind === 'extra' || !isShort ? '' : it.gets === 0 && !isBill ? '<span class="pill paused">Paused</span>' : `<span class="pill">Short ${fmt(it.need - it.gets)}</span>`;
+    const cls = !isShort || it.kind === 'extra' ? '' : (isBill || it.gets > 0) ? ' short' : ' paused';
+    return `<div class="row${cls}${ticked[i] ? ' ticked' : ''}">${ico(it.kind)}
+      <div class="grow"><b>${esc(it.name)}</b>${pill}<span class="tag">${KIND[it.kind]}${it.due ? ' · due ' + nice(it.due) : ''}${it.note ? ' · ' + esc(it.note) : ''}</span>${it.kind === 'extra' ? '' : `<div class="bar"><i style="width:${pct}%"></i></div>`}</div>
+      <span class="money">${fmt(it.gets)}</span>
+      ${tickable ? `<input type="checkbox" aria-label="Done: ${esc(it.name)}" data-tick="${i}" ${ticked[i] ? 'checked' : ''}>` : '<span style="width:26px;flex:none"></span>'}</div>`;
+  }).join('') + `</div><div class="total"><span>Total to spend</span><span class="money">${fmt(p.spendTotal)}</span></div>`;
   if (!Object.keys(ticked).length) h += `<div class="actions"><button class="ghost" data-act="replan">Recalculate</button><button class="danger" data-act="unlog">Remove this paycheck</button></div>`;
   return h;
 }
 
 function listScreen(title, intro, items, rowFn, addLabel, addAct) {
-  return `<h1>${title}</h1><p class="mute">${intro}</p>${items.length ? items.map(rowFn).join('') : '<p class="mute">Nothing here yet.</p>'}<div class="actions"><button data-act="${addAct}">${addLabel}</button></div>`;
+  return `<h1>${title}</h1><p class="mute small">${intro}</p>${items.length ? `<div class="card list">${items.map(rowFn).join('')}</div>` : '<div class="card"><p class="mute" style="margin:0">Nothing here yet.</p></div>'}<div class="actions"><button data-act="${addAct}">+ ${addLabel}</button></div>`;
 }
 const bills = () => listScreen('Bills', 'Top of the list is paid first when money is tight. Use the arrows to change the order.',
-  state.bills.filter(b => b.active !== false), (b, i, arr) => `<div class="row"><div class="grow"><b>${i + 1}. ${esc(b.name)}</b><span class="tag">${REPEAT[b.repeat] || ''}, next due ${nice(b.due)}${b.isDebt ? `, debt balance ${fmt(b.debtBalance || 0)}` : ''}${state.setAside[b.id] ? `, ${fmt(state.setAside[b.id])} saved` : ''}</span></div><span class="money">${fmt(b.amount)}</span>
-  <button class="icon" aria-label="Move ${esc(b.name)} up" data-up="${b.id}" ${i ? '' : 'disabled'}>↑</button><button class="icon" aria-label="Move ${esc(b.name)} down" data-down="${b.id}" ${i < arr.length - 1 ? '' : 'disabled'}>↓</button><button class="icon" aria-label="Edit ${esc(b.name)}" data-edit-bill="${b.id}">✎</button></div>`, 'Add a bill or debt', 'addbill');
+  state.bills.filter(b => b.active !== false), (b, i, arr) => `<div class="row edit">${ico(b.isDebt ? 'debt' : 'bill')}<div class="grow"><b>${i + 1}. ${esc(b.name)}</b><span class="tag">${REPEAT[b.repeat] || ''}, next due ${nice(b.due)}${b.isDebt ? `, debt balance ${fmt(b.debtBalance || 0)}` : ''}${state.setAside[b.id] ? `, ${fmt(state.setAside[b.id])} saved` : ''}</span></div><span class="money">${fmt(b.amount)}</span>
+  <button class="icon" aria-label="Move ${esc(b.name)} up" data-up="${b.id}" ${i ? '' : 'disabled'}>↑</button><button class="icon" aria-label="Move ${esc(b.name)} down" data-down="${b.id}" ${i < arr.length - 1 ? '' : 'disabled'}>↓</button><button class="icon" aria-label="Edit ${esc(b.name)}" data-edit-bill="${b.id}">✎</button></div>`, 'Add bill or debt', 'addbill');
 const goals = () => listScreen('Goals', 'Goals get money after spending money and bills. Top of the list goes first.',
-  state.goals.filter(g => g.active !== false), (g, i, arr) => `<div class="row"><div class="grow"><b>${esc(g.name)}</b><span class="tag">${fmt(g.saved || 0)} of ${fmt(g.target)}${g.targetDate ? ', by ' + nice(g.targetDate) : `, ${fmt(g.fixed || 0)} per paycheck`}</span><div class="bar"><i style="width:${Math.min(100, Math.round(100 * (g.saved || 0) / g.target))}%"></i></div></div>
-  <button class="icon" aria-label="Move ${esc(g.name)} up" data-gup="${g.id}" ${i ? '' : 'disabled'}>↑</button><button class="icon" aria-label="Edit ${esc(g.name)}" data-edit-goal="${g.id}">✎</button></div>`, 'Add a goal', 'addgoal');
+  state.goals.filter(g => g.active !== false), (g, i, arr) => `<div class="row">${ico('goal')}<div class="grow"><b>${esc(g.name)}</b><span class="tag">${fmt(g.saved || 0)} of ${fmt(g.target)}${g.targetDate ? ', by ' + nice(g.targetDate) : `, ${fmt(g.fixed || 0)} per paycheck`}</span><div class="bar"><i style="width:${Math.min(100, Math.round(100 * (g.saved || 0) / g.target))}%"></i></div></div>
+  <button class="icon" aria-label="Move ${esc(g.name)} up" data-gup="${g.id}" ${i ? '' : 'disabled'}>↑</button><button class="icon" aria-label="Edit ${esc(g.name)}" data-edit-goal="${g.id}">✎</button></div>`, 'Add goal', 'addgoal');
 const income = () => listScreen('Income', 'Add each source of money and how often it arrives. Cashflow uses this to find your next payday.',
-  state.incomes, i => `<div class="row"><div class="grow"><b>${esc(i.name)}</b><span class="tag">${SCHED[i.schedule.type]}${i.variable ? ', amount varies' : ''}</span></div><span class="money">${fmt(i.amount)}</span><button class="icon" aria-label="Edit ${esc(i.name)}" data-edit-inc="${i.id}">✎</button></div>`, 'Add income', 'addinc');
+  state.incomes, i => `<div class="row">${ico('spend')}<div class="grow"><b>${esc(i.name)}</b><span class="tag">${SCHED[i.schedule.type]}${i.variable ? ', amount varies' : ''}</span></div><span class="money">${fmt(i.amount)}</span><button class="icon" aria-label="Edit ${esc(i.name)}" data-edit-inc="${i.id}">✎</button></div>`, 'Add income', 'addinc');
 
 function more() {
   const s = state.settings, age = state.lastBackup ? Math.floor(E.toDay(today()) - E.toDay(state.lastBackup)) : null;
   return `<h1>Backup and settings</h1>
   ${age === null || age > 7 ? `<div class="alert small"><b>${age === null ? 'No backup yet' : `Last backup ${age} days ago`}</b>Your data lives only on this device. Save a backup file somewhere safe.</div>` : `<p class="mute">Last backup ${nice(state.lastBackup)}.</p>`}
-  <div class="actions"><button data-act="export">Save backup file</button><button class="ghost" data-act="copy">Copy backup text</button><button class="ghost" data-act="import">Restore a backup</button></div>
-  <h2>Settings</h2><form id="settings" class="grid2">
+  <div class="card"><p class="small mute">Your data lives only on this device. Keep a backup file somewhere safe, like iCloud Drive or Google Drive.</p><div class="actions" style="margin-top:4px"><button data-act="export">Save backup file</button><button class="ghost" data-act="copy">Copy backup text</button><button class="ghost" data-act="import">Restore</button></div></div>
+  <h2>Settings</h2><form id="settings" class="card grid2">
   <div><label for="s-min">Minimum spending money per paycheck ($)</label><input id="s-min" type="number" step="0.01" min="0" value="${s.minSpend}"></div>
   <div><label for="s-cush">Cushion never handed out ($)</label><input id="s-cush" type="number" step="0.01" min="0" value="${s.cushion}"></div>
   <div><label for="s-debt">Extra toward debts per paycheck ($)</label><input id="s-debt" type="number" step="0.01" min="0" value="${s.extraDebt || 0}"></div>
-  <div style="align-self:end"><button>Save settings</button></div></form>
-  <h2>Start over</h2><p class="mute small">Erases everything on this device. Save a backup first if you might want it back.</p>
-  <div class="actions"><button class="danger" data-act="erase">Erase all data</button></div>`;
+  <div style="align-self:end;padding-top:14px"><button>Save settings</button></div></form>
+  <h2>Start over</h2><div class="card"><p class="mute small">Erases everything on this device. Save a backup first if you might want it back.</p><button class="danger" data-act="erase">Erase all data</button></div>`;
 }
 
 /* ---------- forms in a bottom sheet ---------- */
@@ -127,7 +143,7 @@ function billForm(b) {
   b = b || { name: '', amount: '', due: today(), repeat: 'monthly' };
   sheet(b.id ? 'Edit bill' : 'Add a bill or debt',
     field('name', 'Name', b.name, 'text', 'required') + `<div class="grid2"><div>${field('amount', 'Amount ($)', b.amount, 'number', 'required')}</div><div>${field('due', 'Next due date', b.due, 'date', 'required')}</div></div>` + select('repeat', 'Repeats', REPEAT, b.repeat) +
-    `<label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" name="isDebt" ${b.isDebt ? 'checked' : ''}> This is a debt (credit card or loan)</label><div class="grid2"><div>${field('debtBalance', 'Debt balance ($), if a debt', b.debtBalance || '', 'number')}</div><div>${field('rate', 'Interest rate (%), if a debt', b.rate || '', 'number')}</div></div>`,
+    `<label class="check"><input type="checkbox" name="isDebt" ${b.isDebt ? 'checked' : ''}> This is a debt (credit card or loan)</label><div class="grid2"><div>${field('debtBalance', 'Debt balance ($), if a debt', b.debtBalance || '', 'number')}</div><div>${field('rate', 'Interest rate (%), if a debt', b.rate || '', 'number')}</div></div>`,
     v => set(s => { const nb = { ...b, name: v.name.trim(), amount: num(v.amount), due: v.due, dueDay: Number(v.due.slice(8)), repeat: v.repeat, isDebt: v.isDebt, debtBalance: num(v.debtBalance), rate: num(v.rate) }; if (b.id) s.bills[s.bills.findIndex(x => x.id === b.id)] = nb; else s.bills.push({ ...nb, id: uid() }); }),
     b.id && (() => set(s => { s.bills = s.bills.filter(x => x.id !== b.id); delete s.setAside[b.id]; })));
 }
@@ -144,7 +160,7 @@ function incForm(i) {
   const sc = i.schedule;
   sheet(i.id ? 'Edit income' : 'Add income',
     field('name', 'Name', i.name, 'text', 'required placeholder="Main job"') + field('amount', 'Usual amount ($)', i.amount, 'number', 'required') +
-    `<label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" name="variable" ${i.variable ? 'checked' : ''}> The amount varies</label>` + select('type', 'How often', SCHED, sc.type) +
+    `<label class="check"><input type="checkbox" name="variable" ${i.variable ? 'checked' : ''}> The amount varies</label>` + select('type', 'How often', SCHED, sc.type) +
     `<p class="small mute">Weekly or every 2 weeks: give one recent or upcoming payday. Twice a month: the two days. Monthly: the day.</p>` +
     field('anchor', 'A payday (weekly or every 2 weeks)', sc.anchor || today(), 'date') + `<div class="grid2"><div>${field('d1', 'Day of month (monthly, or first of two)', (sc.days || [sc.day || 1])[0], 'number', 'max="31"')}</div><div>${field('d2', 'Second day (twice a month)', (sc.days || [1, 15])[1] || 15, 'number', 'max="31"')}</div></div>`,
     v => set(s => { const ni = { ...i, name: v.name.trim(), amount: num(v.amount), variable: v.variable, schedule: { type: v.type, anchor: v.anchor || today(), day: Number(v.d1) || 1, days: [Number(v.d1) || 1, Number(v.d2) || 15] } }; if (i.id) s.incomes[s.incomes.findIndex(x => x.id === i.id)] = ni; else s.incomes.push({ ...ni, id: uid() }); }),
@@ -218,7 +234,7 @@ document.addEventListener('submit', e => {
 
 function render() {
   const tab = (location.hash.slice(1) || 'home');
-  $('#nav').innerHTML = state ? TABS.map(([k, v]) => `<a href="#${k}" class="${k === tab ? 'on' : ''}">${v}</a>`).join('') : '';
+  $('#nav').innerHTML = state ? TABS.map(([k, v]) => `<a href="#${k}" class="${k === tab ? 'on' : ''}"${k === tab ? ' aria-current="page"' : ''}>${IC[k]}${v}</a>`).join('') : '';
   if (!state) { $('#app').innerHTML = welcome(); return; }
   const view = { home, plan, bills, goals, income, more }[tab] || home;
   $('#app').innerHTML = view();
