@@ -1,6 +1,8 @@
 {
 const E = window.CashflowEngine;
 const KEY = 'cashflow.v1';
+const C = window.CashflowCrypto;
+
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = n => (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
@@ -9,6 +11,7 @@ const uid = () => Math.random().toString(36).slice(2, 9);
 const today = E.todayLocal;
 const blank = () => ({ version: 1, expected: [], incomeLog: [], balance: 0, settings: { minSpend: 200, cushion: 100, extraDebt: 0 }, incomes: [], bills: [], goals: [], setAside: {}, paychecks: [], lastBackup: null });
 
+let lockKey = null, lockSalt = null, locked = false, hiddenAt = 0;
 let state = migrate(load());
 function migrate(s) {
   if (!s) return s;
@@ -16,8 +19,15 @@ function migrate(s) {
   if (!s.incomeLog) s.incomeLog = (s.paychecks || []).map(p => ({ id: p.id, date: p.date, amount: p.amount, source: p.source, sourceName: (s.incomes.find(i => i.id === p.source) || {}).name || 'Paycheck' }));
   return s;
 }
-function load() { try { const s = JSON.parse(localStorage.getItem(KEY)); return s && s.version ? s : null; } catch { return null; } }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} }
+function load() { try { const s = JSON.parse(localStorage.getItem(KEY)); if (C.isBox(s)) { locked = true; return null; } return s && s.version ? s : null; } catch { return null; } }
+let saving = Promise.resolve();
+function save() {
+  if (!state) return;
+  const text = JSON.stringify(state);
+  if (!lockKey) { try { localStorage.setItem(KEY, text); } catch {} return; }
+  const key = lockKey, salt = lockSalt; // encrypt in order so a slow save never overwrites a newer one
+  saving = saving.then(() => C.encryptWithKey(key, salt, text)).then(box => { if (lockKey === key) localStorage.setItem(KEY, JSON.stringify(box)); }).catch(() => {});
+}
 function set(fn) { fn(state); save(); render(); }
 
 const KIND = { spend: 'Spending money', bill: 'Bill due before next payday', catchup: 'Overdue, catching up', setaside: 'Saving ahead', goal: 'Goal', debt: 'Extra debt payment', extra: 'Left over' };
@@ -82,7 +92,8 @@ function home() {
   occ.sort((a, b) => a.due.localeCompare(b.due));
   const band = (lo, hi) => occ.filter(o => { const n = E.toDay(o.due) - t0; return n > lo && n <= hi; });
   const held = Object.values(state.setAside).reduce((a, b) => a + b, 0);
-  let h = state.sample ? `<div class="alert ok small">You're looking at sample data. Erase it under Backup when you're ready for your own.</div>` : '';
+  let h = state.sample ? `<div class="alert ok small">You're looking at sample data. Erase it under More when you're ready for your own.</div>` : '';
+  h += backupNudge();
   h += `<section class="hero"><div class="label">Safe to spend</div><div class="big">${fmt(cur ? cur.plan.spendTotal : 0)}</div>
     <div class="sub">${cur ? `From your ${nice(cur.date)} paycheck` : 'Log a paycheck to get your plan'}</div>
     <div class="actions"><button data-act="log">+ Log paycheck</button><button class="ghost" data-act="balance">Update balance</button></div></section>`;
@@ -133,7 +144,9 @@ const monthName = d => { const [y, m] = d.split('-').map(Number); return new Dat
 function ahead() {
   const rows = lookAhead(), bad = rows.filter(r => r.shortBy > 0), thin = rows.filter(r => !r.shortBy && r.spendBelowMin > 0);
   const irregular = state.incomes.some(i => i.schedule.type === 'irregular');
-  let h = `<h1>Looking ahead</h1><p class="mute small">The next 6 months, paycheck by paycheck, if each income arrives at its usual amount and you follow each plan.${irregular ? ' Irregular income isn’t counted, since its timing is unknown.' : ''}</p>`;
+  const seg = `<div class="seg" role="tablist"><button role="tab" aria-selected="${aheadView === 'outlook'}" data-aview="outlook">Outlook</button><button role="tab" aria-selected="${aheadView === 'calendar'}" data-aview="calendar">Calendar</button></div>`;
+  if (aheadView === 'calendar') return `<h1>Looking ahead</h1>${seg}${calendar()}`;
+  let h = `<h1>Looking ahead</h1>${seg}<p class="mute small">The next 6 months, paycheck by paycheck, if each income arrives at its usual amount and you follow each plan.${irregular ? ' Irregular income isn’t counted, since its timing is unknown.' : ''}</p>`;
   if (!rows.length) return h + `<div class="card"><p class="mute" style="margin:0">Add income with a regular schedule to see the look-ahead.</p></div>`;
   h += bad.length ? `<div class="alert"><b>${bad.length} paycheck${bad.length > 1 ? 's' : ''} coming up short</b>First on ${nice(bad[0].date)}: ${bad[0].short.map(x => `${esc(x.name)} short ${fmt(x.by)}`).join(', ')}. Adding money or moving a due date now gives you time.</div>`
     : `<div class="alert ok"><b>All bills covered for 6 months</b>${thin.length ? `${thin.length} paycheck${thin.length > 1 ? 's' : ''} leave less than your minimum spending money.` : 'Every paycheck also covers your minimum spending money.'}</div>`;
@@ -203,12 +216,13 @@ function more() {
   return `<h1>More</h1><h2>Income</h2>${incomeCard()}
   <a class="card row" href="#history" style="text-decoration:none;color:inherit;padding:14px 18px">${ico('extra')}<div class="grow"><b>Income history</b><span class="tag">This month ${fmt(E.incomeStats(state.incomeLog, today()).thisMonth)} · this year ${fmt(E.incomeStats(state.incomeLog, today()).thisYear)}</span></div><span class="mute" aria-hidden="true">›</span></a>
   <h2>Money owed to you</h2>${expectedCard()}<h2>Backup</h2>
-  ${age === null || age > 7 ? `<div class="alert small"><b>${age === null ? 'No backup yet' : `Last backup ${age} days ago`}</b>Your data lives only on this device. Save a backup file somewhere safe.</div>` : `<p class="mute">Last backup ${nice(state.lastBackup)}.</p>`}
-  <div class="card"><p class="small mute">Your data lives only on this device. Keep a backup file somewhere safe, like iCloud Drive or Google Drive.</p><div class="actions" style="margin-top:4px"><button data-act="export">Save backup file</button><button class="ghost" data-act="copy">Copy backup text</button><button class="ghost" data-act="import">Restore</button></div></div>
+  <div class="card"><p class="small mute">${age === null ? '<b style="color:var(--red)">No backup yet.</b> ' : `Last backup ${nice(state.lastBackup)}${age ? ` (${age} day${age === 1 ? '' : 's'} ago)` : ', today'}. `}Your data lives only on this device. Keep a backup file somewhere safe, like iCloud Drive or Google Drive. You can protect it with a password.</p><div class="actions" style="margin-top:4px"><button data-act="backup">Back up now</button><button class="ghost" data-act="import">Restore</button></div></div>
+  <h2>App lock</h2><div class="card">${lockKey ? `<p class="small mute"><b style="color:var(--brand)">On.</b> A PIN is needed to open Cashflow, and your data is stored encrypted on this device. It locks again after a minute in the background.</p><div class="actions" style="margin-top:4px"><button class="ghost" data-act="locknow">Lock now</button><button class="danger" data-act="lockoff">Turn off</button></div>` : `<p class="small mute">Ask for a PIN when Cashflow opens, and keep your data encrypted on this device.</p><button data-act="lockon">Set a PIN</button>`}</div>
   <h2>Settings</h2><form id="settings" class="card grid2">
   <div><label for="s-min">Minimum spending money per paycheck ($)</label><input id="s-min" type="number" step="0.01" min="0" value="${s.minSpend}"></div>
   <div><label for="s-cush">Cushion never handed out ($)</label><input id="s-cush" type="number" step="0.01" min="0" value="${s.cushion}"></div>
   <div><label for="s-debt">Extra toward debts per paycheck ($)</label><input id="s-debt" type="number" step="0.01" min="0" value="${s.extraDebt || 0}"></div>
+  <div><label for="s-bk">Remind me to back up</label><select id="s-bk">${[[7, 'Every week'], [14, 'Every 2 weeks'], [30, 'Every month'], [0, 'Never']].map(([v, l]) => `<option value="${v}" ${Number(s.backupEvery ?? 7) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
   <div style="align-self:end;padding-top:14px"><button>Save settings</button></div></form>
   <h2>Start over</h2><div class="card"><p class="mute small">Erases everything on this device. Save a backup first if you might want it back.</p><button class="danger" data-act="erase">Erase all data</button></div>`;
 }
@@ -274,6 +288,99 @@ function pastForm() {
     v => set(s => { s.incomeLog.push({ id: uid(), date: v.date, amount: num(v.amount), source: 'past', sourceName: v.name.trim() || 'Other' }); }));
 }
 
+
+/* ---------- phase 4: backup, app lock, reminders ---------- */
+function backupNudge() {
+  const every = Number(state.settings.backupEvery ?? 7), hasData = state.bills.length || state.incomes.length;
+  if (!every || !hasData || state.sample) return '';
+  const age = state.lastBackup ? E.toDay(today()) - E.toDay(state.lastBackup) : null;
+  if (age !== null && age < every) return '';
+  if (state.backupSnooze && E.toDay(today()) < E.toDay(state.backupSnooze)) return '';
+  return `<div class="alert ok"><b>${age === null ? 'Back up your data' : `Last backup was ${age} days ago`}</b>Everything lives only on this device. A backup file keeps it safe if your phone is lost or replaced.<div class="actions"><button data-act="backup">Back up now</button><button class="ghost" style="background:transparent;border-color:transparent;color:inherit" data-act="snooze">Remind me later</button></div></div>`;
+}
+function download(text, name) { const url = URL.createObjectURL(new Blob([text], { type: 'application/json' })); const a = Object.assign(document.createElement('a'), { href: url, download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); }
+function backupForm() {
+  sheet('Back up your data', `<p class="small mute">Save the file somewhere other than this device, like iCloud Drive, Google Drive or an email to yourself.</p>
+    <label class="check"><input type="checkbox" name="usepw" id="f-usepw"> Protect it with a password</label>
+    <div id="pw-fields" hidden><div class="grid2"><div>${field('pw', 'Password', '', 'password', 'autocomplete="new-password"')}</div><div>${field('pw2', 'Same password again', '', 'password', 'autocomplete="new-password"')}</div></div><p class="small mute">Without this password the backup can't be opened, not even by you. Write it down somewhere safe.</p></div>
+    <p id="bk-msg" class="small" style="color:var(--red)"></p>
+    <div class="actions"><button type="button" data-bk="file">Save backup file</button><button type="button" class="ghost" data-bk="copy">Copy backup text</button></div>`, () => false);
+  const f = $('#sheet form'); f.querySelector('button:not([type])')?.remove();
+  $('#f-usepw').onchange = e => { $('#pw-fields').hidden = !e.target.checked; };
+  f.addEventListener('click', async e => {
+    const how = e.target.closest('[data-bk]')?.dataset.bk; if (!how) return;
+    const usepw = $('#f-usepw').checked, pw = f.pw.value, msg = t => { $('#bk-msg').textContent = t; };
+    if (usepw && pw.length < 6) return msg('Use a password of at least 6 characters.');
+    if (usepw && pw !== f.pw2.value) return msg('The two passwords don’t match.');
+    state.lastBackup = today(); delete state.backupSnooze; save();
+    let text = JSON.stringify(state, null, 1);
+    try { if (usepw) { msg('Encrypting…'); text = JSON.stringify(await C.encryptText(pw, text)); } } catch { return msg('Encryption isn’t available in this browser.'); }
+    if (how === 'file') { download(text, `cashflow-backup-${today()}${usepw ? '-locked' : ''}.json`); close(); }
+    else { try { await navigator.clipboard.writeText(text); e.target.textContent = 'Copied'; msg(''); } catch { msg('Copying is blocked here. Use Save backup file instead.'); } }
+  });
+}
+function lockOnForm() {
+  sheet('Set a PIN', `${field('pin', 'PIN (4 to 8 digits)', '', 'password', 'inputmode="numeric" pattern="[0-9]{4,8}" required autocomplete="new-password"')}${field('pin2', 'Same PIN again', '', 'password', 'inputmode="numeric" required autocomplete="new-password"')}
+    <p class="small mute">Your data will be encrypted with this PIN. If you forget it, the only way back in is to erase and restore a backup file, so back up first.</p><p id="pin-err" class="small" style="color:var(--red)"></p>`,
+    v => {
+      if (!/^\d{4,8}$/.test(v.pin)) { $('#pin-err').textContent = 'Use 4 to 8 digits.'; return false; }
+      if (v.pin !== v.pin2) { $('#pin-err').textContent = 'The two PINs don’t match.'; return false; }
+      $('#pin-err').textContent = 'Setting up…';
+      const salt = C.newSalt();
+      C.deriveKey(v.pin, salt).then(k => { lockKey = k; lockSalt = salt; save(); close(); }).catch(() => { $('#pin-err').textContent = 'Encryption isn’t available in this browser.'; });
+      return false;
+    });
+}
+function lockScreen() {
+  return `<div class="welcome"><img class="logo" src="icon.svg" alt=""><h1>Cashflow is locked</h1><p class="mute">Enter your PIN.</p>
+  <form id="unlock" class="card" style="max-width:320px;margin:16px auto"><label for="u-pin" class="small mute" style="font-weight:500">PIN</label><input id="u-pin" type="password" inputmode="numeric" autocomplete="current-password" style="text-align:center;font-size:24px;letter-spacing:.4em">
+  <p id="u-err" class="small" style="color:var(--red);min-height:1.4em;margin:8px 0 0"></p><button style="width:100%">Unlock</button></form>
+  <details class="small mute" style="max-width:320px;margin:0 auto;text-align:left"><summary>Forgot your PIN?</summary><p style="margin-top:8px">Your data is encrypted with the PIN, so it can't be recovered without it. You can erase this device's data and restore a backup file.</p><button class="danger" data-act="erase">Erase and start over</button></details></div>`;
+}
+async function unlock(pin) {
+  const err = $('#u-err');
+  try {
+    const box = JSON.parse(localStorage.getItem(KEY)), salt = C.unb64(box.salt);
+    err.textContent = 'Unlocking…';
+    const key = await C.deriveKey(pin, salt);
+    const s = JSON.parse(await C.decryptWithKey(key, box));
+    lockKey = key; lockSalt = salt; locked = false; state = migrate(s); render();
+  } catch { err.textContent = 'That PIN didn’t work.'; $('#u-pin').value = ''; $('#u-pin').focus(); }
+}
+function lockNow() { if (!lockKey) return; save(); saving.then(() => { state = null; lockKey = null; locked = true; $('#sheet').innerHTML = ''; render(); }); }
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now();
+  else if (lockKey && Date.now() - hiddenAt > 60000) lockNow();
+});
+
+/* ---------- phase 4: calendar ---------- */
+let aheadView = 'outlook', calMonth = null, calDay = null;
+function calendar() {
+  const t = today(); calMonth = calMonth || t.slice(0, 7); calDay = calDay || t;
+  const [y, m] = calMonth.split('-').map(Number), first = `${calMonth}-01`, days = new Date(Date.UTC(y, m, 0)).getUTCDate(), last = `${calMonth}-${String(days).padStart(2, '0')}`;
+  const ev = {}; const add = (d, e) => (ev[d] = ev[d] || []).push(e);
+  for (const o of E.occurrences(state, first, last)) if (!o.overdue) add(o.due, { k: o.bill.isDebt ? 'debt' : 'bill', name: o.bill.name, amount: o.amount });
+  for (const d of E.allPaydays(state, E.addDays(first, -1), last)) for (const inc of state.incomes) if (E.payDates(inc, E.addDays(d, -1), d).length) add(d, { k: 'pay', name: inc.name, amount: inc.amount });
+  for (const x of E.expectedDates(state, E.addDays(first, -1), last)) add(x.date, { k: 'exp', name: x.name, amount: x.amount });
+  // tight stretches: from a short payday until the next payday
+  const sim = lookAhead(), tight = new Set();
+  sim.forEach((r, i) => { if (r.shortBy > 0) { const end = sim[i + 1] ? sim[i + 1].date : E.addDays(r.date, 14); for (let d = r.date; E.toDay(d) < E.toDay(end); d = E.addDays(d, 1)) tight.add(d); } });
+  const lead = (new Date(y, m - 1, 1).getDay() + 6) % 7; // weeks start Monday
+  const cells = Array.from({ length: lead }, () => '<div></div>').concat(Array.from({ length: days }, (_, i) => {
+    const d = `${calMonth}-${String(i + 1).padStart(2, '0')}`, list = ev[d] || [];
+    const dots = ['pay', 'exp', 'bill', 'debt'].filter(k => list.some(e => e.k === k)).map(k => `<i class="dot d-${k}"></i>`).join('');
+    return `<button class="day${d === t ? ' today' : ''}${d === calDay ? ' sel' : ''}${tight.has(d) ? ' tight' : ''}" data-day="${d}" aria-label="${nice(d)}${list.length ? `, ${list.length} item${list.length > 1 ? 's' : ''}` : ''}"><span>${i + 1}</span><span class="dots">${dots}</span></button>`;
+  })).join('');
+  const sel = (ev[calDay] || []), billTotal = Object.entries(ev).reduce((a, [, l]) => a + l.filter(e => e.k === 'bill' || e.k === 'debt').reduce((x, e) => x + e.amount, 0), 0);
+  const label = { pay: 'Payday', exp: 'Money owed to you', bill: 'Bill due', debt: 'Debt payment due' };
+  return `<div class="card" style="padding:14px"><div class="calhead"><button class="icon" data-cal="-1" aria-label="Previous month">‹</button><b>${new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</b><button class="icon" data-cal="1" aria-label="Next month">›</button></div>
+    <div class="cal">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(w => `<div class="wd">${w}</div>`).join('')}${cells}</div>
+    <p class="small mute legend"><span><i class="dot d-pay"></i>Payday</span><span><i class="dot d-bill"></i>Bill</span><span><i class="dot d-debt"></i>Debt</span><span><i class="dot d-exp"></i>Owed to you</span><span><i class="swatch"></i>Tight stretch</span></p></div>
+  <p class="small mute" style="margin:0 4px">Bills this month: <b class="money" style="color:var(--ink)">${fmt(E.r2(billTotal))}</b></p>
+  <div class="sechead"><h2>${nice(calDay)}${tight.has(calDay) ? ' <span class="pill">Tight</span>' : ''}</h2></div>
+  ${sel.length ? `<div class="card list">${sel.map(e => `<div class="row">${ico({ pay: 'spend', exp: 'setaside', bill: 'bill', debt: 'debt' }[e.k])}<div class="grow"><b>${esc(e.name)}</b><span class="tag">${label[e.k]}</span></div><span class="money"${e.k === 'pay' || e.k === 'exp' ? ' style="color:var(--brand)"' : ''}>${e.k === 'pay' || e.k === 'exp' ? '+' : ''}${fmt(e.amount)}</span></div>`).join('')}</div>` : '<div class="card"><p class="mute small" style="margin:0">Nothing on this day.</p></div>'}`;
+}
+
 /* ---------- forms in a bottom sheet ---------- */
 function sheet(title, fields, onSave, onDelete) {
   $('#sheet').innerHTML = `<div class="sheet"><form><h2 style="margin-top:0">${esc(title)}</h2>${fields}<div class="actions"><button>Save</button><button type="button" class="ghost" data-close>Cancel</button>${onDelete ? '<button type="button" class="danger" data-del>Delete</button>' : ''}</div></form></div>`;
@@ -329,9 +436,21 @@ function logForm() {
     }));
 }
 function importForm() {
-  sheet('Restore a backup', `<label for="f-file">Choose a backup file</label><input id="f-file" type="file" accept=".json,application/json"><label for="f-text">Or paste the backup text</label><textarea id="f-text" name="text" rows="5"></textarea><p class="small mute">This replaces everything currently on this device.</p><p id="imp-err" class="small" style="color:var(--red)"></p>`,
-    v => { try { const d = JSON.parse(v.text); if (!d.version || !Array.isArray(d.bills)) throw 0; state = migrate(d); save(); } catch { $('#imp-err').textContent = 'That does not look like a Cashflow backup.'; return false; } });
-  $('#f-file').onchange = async e => { const f = e.target.files[0]; if (f) $('#f-text').value = await f.text(); };
+  sheet('Restore a backup', `<label for="f-file">Choose a backup file</label><input id="f-file" type="file" accept=".json,application/json"><label for="f-text">Or paste the backup text</label><textarea id="f-text" name="text" rows="5"></textarea><div id="pw-wrap" hidden><label for="f-pw">Backup password</label><input id="f-pw" name="pw" type="password" autocomplete="off"></div><p class="small mute">This replaces everything currently on this device.</p><p id="imp-err" class="small" style="color:var(--red)"></p>`,
+    v => {
+      const err = m => { $('#imp-err').textContent = m; };
+      let d; try { d = JSON.parse(v.text); } catch { err('That does not look like a Cashflow backup.'); return false; }
+      const finish = obj => { if (!obj || !obj.version || !Array.isArray(obj.bills)) return err('That does not look like a Cashflow backup.'); state = migrate(obj); save(); close(); };
+      if (C.isBox(d)) {
+        if (!v.pw) { $('#pw-wrap').hidden = false; $('#f-pw').focus(); err('This backup has a password. Enter it to restore.'); return false; }
+        err('Unlocking…');
+        C.decryptText(v.pw, d).then(t => finish(JSON.parse(t))).catch(() => err('That password didn\u2019t work.'));
+        return false;
+      }
+      finish(d); return false;
+    });
+  $('#f-text').addEventListener('input', () => { try { if (C.isBox(JSON.parse($('#f-text').value))) $('#pw-wrap').hidden = false; } catch {} });
+  $('#f-file').onchange = async e => { const f = e.target.files[0]; if (f) { $('#f-text').value = await f.text(); $('#f-text').dispatchEvent(new Event('input')); } };
 }
 
 /* ---------- actions ---------- */
@@ -339,17 +458,19 @@ function backupText() { state.lastBackup = today(); save(); return JSON.stringif
 const ACT = {
   start: () => { state = blank(); save(); location.hash = 'income'; render(); },
   sample: () => { state = migrate(sample()); save(); render(); },
-  log: logForm, fixes: fixesForm,
+  log: logForm, fixes: fixesForm, backup: backupForm, lockon: lockOnForm, locknow: lockNow,
+  lockoff: () => sheet('Turn off app lock?', '<p class="small mute">Cashflow will open without a PIN, and your data will be stored on this device without encryption.</p>', () => { lockKey = null; lockSalt = null; save(); }),
+  snooze: () => set(s => { s.backupSnooze = E.addDays(today(), 3); }),
   balance: () => sheet('Update balance', field('bal', 'Total across your accounts right now ($)', state.balance, 'text', 'required inputmode="decimal"'), v => set(s => { s.balance = Number(v.bal) || 0; })),
   addbill: () => billForm(), addgoal: () => goalForm(), addinc: () => incForm(),
   lower: () => set(s => { const c = s.paychecks.at(-1); const ns = c.plan.suggestedSpend; c.plan = E.buildPlan(s, c, { alreadyDeposited: true, minSpend: ns }); c.lowered = true; }),
   replan: () => set(s => { const c = s.paychecks.at(-1); c.plan = E.buildPlan(s, c, { alreadyDeposited: true }); c.lowered = false; }),
   unlog: () => set(s => { const c = s.paychecks.pop(); s.balance = E.r2(s.balance - c.amount); s.incomeLog = s.incomeLog.filter(x => x.id !== c.id); }),
   addexp: () => expForm(), addpast: () => pastForm(),
-  export: () => { const url = URL.createObjectURL(new Blob([backupText()], { type: 'application/json' })); const a = Object.assign(document.createElement('a'), { href: url, download: `cashflow-backup-${today()}.json` }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); render(); },
+  export_old: () => { const url = URL.createObjectURL(new Blob([backupText()], { type: 'application/json' })); const a = Object.assign(document.createElement('a'), { href: url, download: `cashflow-backup-${today()}.json` }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); render(); },
   copy: async e => { try { await navigator.clipboard.writeText(backupText()); e.target.textContent = 'Copied'; } catch { e.target.textContent = 'Copy blocked here'; } },
   import: importForm,
-  erase: () => sheet('Erase all data?', '<p>This removes every bill, goal, paycheck and setting from this device. It cannot be undone without a backup file.</p>', () => { try { localStorage.removeItem(KEY); } catch {} state = null; location.hash = 'home'; })
+  erase: () => sheet('Erase all data?', '<p>This removes every bill, goal, paycheck and setting from this device. It cannot be undone without a backup file.</p>', () => { try { localStorage.removeItem(KEY); } catch {} state = null; lockKey = null; lockSalt = null; locked = false; location.hash = 'home'; })
 };
 function move(list, id, dir) { const i = list.findIndex(x => x.id === id), j = i + dir; if (j < 0 || j >= list.length) return; [list[i], list[j]] = [list[j], list[i]]; }
 
@@ -357,6 +478,9 @@ document.addEventListener('click', e => {
   const t = e.target.closest('button,[data-act]'); if (!t || t.closest('#sheet')) return;
   const d = t.dataset;
   if (d.act && ACT[d.act]) return ACT[d.act](e);
+  if (d.aview) { aheadView = d.aview; return render(); }
+  if (d.cal) { const [y, m] = (calMonth || today().slice(0, 7)).split('-').map(Number); calMonth = E.addMonths(`${y}-${String(m).padStart(2, '0')}-01`, Number(d.cal), 1).slice(0, 7); calDay = `${calMonth}-01`; return render(); }
+  if (d.day) { calDay = d.day; return render(); }
   if (d.up) return set(s => move(s.bills, d.up, -1));
   if (d.down) return set(s => move(s.bills, d.down, 1));
   if (d.gup) return set(s => move(s.goals, d.gup, -1));
@@ -380,13 +504,15 @@ document.addEventListener('change', e => {
   });
 });
 document.addEventListener('submit', e => {
+  if (e.target.id === 'unlock') { e.preventDefault(); return unlock($('#u-pin').value); }
   if (e.target.id !== 'settings') return; e.preventDefault();
-  set(s => { s.settings.minSpend = num($('#s-min').value); s.settings.cushion = num($('#s-cush').value); s.settings.extraDebt = num($('#s-debt').value); });
+  set(s => { s.settings.minSpend = num($('#s-min').value); s.settings.cushion = num($('#s-cush').value); s.settings.extraDebt = num($('#s-debt').value); s.settings.backupEvery = Number($('#s-bk').value); });
 });
 
 function render() {
   const tab = (location.hash.slice(1) || 'home');
   $('#nav').innerHTML = state ? TABS.map(([k, v]) => `<a href="#${k}" class="${k === ({ history: 'more', income: 'more' }[tab] || tab) ? 'on' : ''}">${IC[k]}${v}</a>`).join('') : '';
+  if (locked) { $('#nav').innerHTML = ''; $('#app').innerHTML = lockScreen(); setTimeout(() => $('#u-pin')?.focus(), 0); return; }
   if (!state) { $('#app').innerHTML = welcome(); return; }
   const navTab = { history: 'more', income: 'more' }[tab] || tab;
   const view = { home, plan, ahead, bills, goals, income, more, history }[tab] || home;

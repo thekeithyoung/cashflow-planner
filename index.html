@@ -72,6 +72,15 @@ label.check{display:flex;gap:10px;align-items:center;font-weight:500}label.check
 .row .icon{min-width:34px}.row .icon+.icon{margin-left:-8px}
 @media(max-width:420px){.row.edit .ico{display:none}}
 .sechead{display:flex;justify-content:space-between;align-items:baseline;margin:28px 4px 10px}.sechead h2{margin:0}.sechead .money{font-size:15px;font-weight:600}
+.seg{display:flex;background:var(--line);border-radius:14px;padding:4px;margin:10px 0 14px}.seg button{flex:1;min-height:38px;border:0;border-radius:11px;background:transparent;color:var(--mute);font-size:14px}.seg button[aria-selected=true]{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(16,24,40,.12)}
+.calhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}.calhead b{font-size:17px}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center}.wd{font-size:12px;color:var(--mute);font-weight:600;padding:4px 0}
+.day{min-height:48px;padding:4px 0;border:0;border-radius:12px;background:transparent;color:var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:4px;font-size:15px;font-weight:500}
+.day.tight{background:var(--redsoft)}.day.today span:first-child{color:var(--brand);font-weight:800}.day.sel{background:var(--brand);color:#fff}.day.sel .dot{box-shadow:0 0 0 1.5px #fff}
+.dots{display:flex;gap:3px;min-height:6px}.dot{display:inline-block;width:6px;height:6px;border-radius:50%}
+.d-pay{background:#12b76a}.d-exp{background:#2e90fa}.d-bill{background:var(--brand)}.d-debt{background:var(--red)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin:12px 2px 0}.legend span{display:inline-flex;align-items:center;gap:6px}.swatch{display:inline-block;width:12px;height:12px;border-radius:4px;background:var(--redsoft);border:1px solid var(--red)}
+details summary{cursor:pointer;padding:8px 0}
 .ticked .grow b{text-decoration:line-through;color:var(--mute)}.ticked .money{color:var(--mute)}
 nav{position:fixed;left:50%;bottom:max(14px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(560px,calc(100% - 24px));display:flex;justify-content:space-between;padding:6px;border-radius:24px;background:light-dark(rgba(255,255,255,.82),rgba(20,26,34,.85));backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 10px 30px -8px rgba(16,24,40,.25),0 0 0 1px var(--line);z-index:5}
 nav:empty{display:none}
@@ -99,6 +108,7 @@ nav a.on{color:var(--brand);background:var(--soft)}
 <main id="app"><p class="mute">Loading Cashflow…</p></main>
 <div id="sheet"></div>
 <script src="engine.js"></script>
+<script src="crypto.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

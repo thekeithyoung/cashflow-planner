@@ -36,3 +36,11 @@ The Ahead tab plays out the next 6 months of paychecks (regular income at its us
 - **Debts** (Bills tab): payoff date and interest for each debt, minimums only versus with your extra amount per paycheck going to the smallest balance first.
 - **Money owed to you** (More tab): loans you made, refunds, contract payments. Counted in the look-ahead until received; "Got it" adds a payment to your balance.
 - **Income history** (More tab): this month, this year versus last year, all time, by source, and month by month.
+
+## Calendar, app lock and backups
+
+- **Calendar** (Ahead tab): paydays, bills, debt payments and money owed to you by month. Stretches after a payday that the look-ahead expects to come up short are shaded.
+- **App lock** (More tab): a 4 to 8 digit PIN. With it on, data is stored encrypted on the device (AES-GCM, key from the PIN via PBKDF2) and the app locks after a minute in the background. A forgotten PIN can't be recovered; restore a backup instead.
+- **Backups**: optionally password-protected with the same encryption. Home reminds you to back up on the interval you choose (weekly by default).
+
+Run all tests: `node tests/engine.test.js && node tests/crypto.test.js`
