@@ -1,5 +1,5 @@
 /* Offline cache: the app works with no connection once it has been opened once. */
-const CACHE = 'cashflow-v4';
+const CACHE = 'cashflow-v5';
 const FILES = ['./', './index.html', './app.js', './engine.js', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));

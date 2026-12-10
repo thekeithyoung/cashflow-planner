@@ -30,3 +30,9 @@ The Ahead tab plays out the next 6 months of paychecks (regular income at its us
 - `app.js`: screens and storage (localStorage key `cashflow.v1`)
 - `sw.js`: offline cache
 - `tests/engine.test.js`: run with `node tests/engine.test.js`
+
+## Debts, money owed to you, income history
+
+- **Debts** (Bills tab): payoff date and interest for each debt, minimums only versus with your extra amount per paycheck going to the smallest balance first.
+- **Money owed to you** (More tab): loans you made, refunds, contract payments. Counted in the look-ahead until received; "Got it" adds a payment to your balance.
+- **Income history** (More tab): this month, this year versus last year, all time, by source, and month by month.

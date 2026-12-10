@@ -7,9 +7,15 @@ const fmt = n => (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-US', { mi
 const nice = d => { if (!d) return ''; const [y, m, dd] = d.split('-').map(Number); return new Date(y, m - 1, dd).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
 const uid = () => Math.random().toString(36).slice(2, 9);
 const today = E.todayLocal;
-const blank = () => ({ version: 1, balance: 0, settings: { minSpend: 200, cushion: 100, extraDebt: 0 }, incomes: [], bills: [], goals: [], setAside: {}, paychecks: [], lastBackup: null });
+const blank = () => ({ version: 1, expected: [], incomeLog: [], balance: 0, settings: { minSpend: 200, cushion: 100, extraDebt: 0 }, incomes: [], bills: [], goals: [], setAside: {}, paychecks: [], lastBackup: null });
 
-let state = load();
+let state = migrate(load());
+function migrate(s) {
+  if (!s) return s;
+  s.expected = s.expected || [];
+  if (!s.incomeLog) s.incomeLog = (s.paychecks || []).map(p => ({ id: p.id, date: p.date, amount: p.amount, source: p.source, sourceName: (s.incomes.find(i => i.id === p.source) || {}).name || 'Paycheck' }));
+  return s;
+}
 function load() { try { const s = JSON.parse(localStorage.getItem(KEY)); return s && s.version ? s : null; } catch { return null; } }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} }
 function set(fn) { fn(state); save(); render(); }
@@ -39,7 +45,7 @@ const TABS = [['home', 'Home'], ['plan', 'Plan'], ['ahead', 'Ahead'], ['bills', 
 
 function sample() {
   const d = today(), A = n => E.addDays(d, n);
-  return { ...blank(), balance: 200,
+  const st = { ...blank(), balance: 200,
     incomes: [{ id: 'job', name: 'Main job', amount: 1500, schedule: { type: 'biweekly', anchor: d } }],
     bills: [
       { id: uid(), name: 'Rent', amount: 900, due: A(3), repeat: 'monthly' },
@@ -47,7 +53,13 @@ function sample() {
       { id: uid(), name: 'Phone', amount: 60, due: A(8), repeat: 'monthly' },
       { id: uid(), name: 'Car insurance', amount: 600, due: A(84), repeat: 'quarterly' }],
     goals: [{ id: uid(), name: 'Emergency fund', target: 1000, saved: 0, targetDate: A(140) },
-            { id: uid(), name: 'Vacation', target: 2000, saved: 0, fixed: 50 }], sample: true };
+            { id: uid(), name: 'Vacation', target: 2000, saved: 0, fixed: 50 }], sample: true,
+    expected: [{ id: uid(), name: 'Tax refund', total: 800, received: 0, perPayment: 0, repeat: 'once', nextDate: A(21) }],
+    incomeLog: Array.from({ length: 52 }, (_, i) => ({ id: uid(), date: A(-14 * (i + 1)), amount: i < 26 ? 1500 : 1400, source: 'job', sourceName: 'Main job' })) };
+  st.bills.push({ id: uid(), name: 'Store card', amount: 25, due: A(18), repeat: 'monthly', isDebt: true, debtBalance: 450, rate: 26 },
+    { id: uid(), name: 'Credit card', amount: 75, due: A(22), repeat: 'monthly', isDebt: true, debtBalance: 2400, rate: 22.9 });
+  st.settings.extraDebt = 20;
+  return st;
 }
 
 /* ---------- screens ---------- */
@@ -102,7 +114,7 @@ function plan() {
   if (p.shortBy > 0) h += shortAlert(cur);
   h += `<div class="card list">` + p.items.map((it, i) => {
     const pct = it.need > 0 ? Math.round(100 * it.gets / it.need) : 100;
-    const isShort = it.gets < it.need, tickable = !['spend', 'extra'].includes(it.kind) && it.gets > 0;
+    const isShort = it.gets < it.need, tickable = !['spend', 'extra'].includes(it.kind) && (it.gets > 0 || it.kind === 'bill' || it.kind === 'catchup');
     const isBill = it.kind === 'bill' || it.kind === 'catchup';
     const pill = it.kind === 'extra' || !isShort ? '' : it.gets === 0 && !isBill ? '<span class="pill paused">Paused</span>' : `<span class="pill">Short ${fmt(it.need - it.gets)}</span>`;
     const cls = !isShort || it.kind === 'extra' ? '' : (isBill || it.gets > 0) ? ' short' : ' paused';
@@ -175,7 +187,7 @@ function fixesForm() {
 function listScreen(title, intro, items, rowFn, addLabel, addAct) {
   return `<h1>${title}</h1><p class="mute small">${intro}</p>${items.length ? `<div class="card list">${items.map(rowFn).join('')}</div>` : '<div class="card"><p class="mute" style="margin:0">Nothing here yet.</p></div>'}<div class="actions"><button data-act="${addAct}">+ ${addLabel}</button></div>`;
 }
-const bills = () => listScreen('Bills', 'Top of the list is paid first when money is tight. Use the arrows to change the order.',
+const bills = () => debtCard() + listScreen('Bills', 'Top of the list is paid first when money is tight. Use the arrows to change the order.',
   state.bills.filter(b => b.active !== false), (b, i, arr) => `<div class="row edit">${ico(b.isDebt ? 'debt' : 'bill')}<div class="grow"><b>${i + 1}. ${esc(b.name)}</b><span class="tag">${REPEAT[b.repeat] || ''}, next due ${nice(b.due)}${b.isDebt ? `, debt balance ${fmt(b.debtBalance || 0)}` : ''}${state.setAside[b.id] ? `, ${fmt(state.setAside[b.id])} saved` : ''}</span></div><span class="money">${fmt(b.amount)}</span>
   <button class="icon" aria-label="Move ${esc(b.name)} up" data-up="${b.id}" ${i ? '' : 'disabled'}>↑</button><button class="icon" aria-label="Move ${esc(b.name)} down" data-down="${b.id}" ${i < arr.length - 1 ? '' : 'disabled'}>↓</button><button class="icon" aria-label="Edit ${esc(b.name)}" data-edit-bill="${b.id}">✎</button></div>`, 'Add bill or debt', 'addbill');
 const goals = () => listScreen('Goals', 'Goals get money after spending money and bills. Top of the list goes first.',
@@ -188,7 +200,9 @@ const incRow = i => (`<div class="row">${ico('spend')}<div class="grow"><b>${esc
 
 function more() {
   const s = state.settings, age = state.lastBackup ? Math.floor(E.toDay(today()) - E.toDay(state.lastBackup)) : null;
-  return `<h1>More</h1><h2>Income</h2>${incomeCard()}<h2>Backup</h2>
+  return `<h1>More</h1><h2>Income</h2>${incomeCard()}
+  <a class="card row" href="#history" style="text-decoration:none;color:inherit;padding:14px 18px">${ico('extra')}<div class="grow"><b>Income history</b><span class="tag">This month ${fmt(E.incomeStats(state.incomeLog, today()).thisMonth)} · this year ${fmt(E.incomeStats(state.incomeLog, today()).thisYear)}</span></div><span class="mute" aria-hidden="true">›</span></a>
+  <h2>Money owed to you</h2>${expectedCard()}<h2>Backup</h2>
   ${age === null || age > 7 ? `<div class="alert small"><b>${age === null ? 'No backup yet' : `Last backup ${age} days ago`}</b>Your data lives only on this device. Save a backup file somewhere safe.</div>` : `<p class="mute">Last backup ${nice(state.lastBackup)}.</p>`}
   <div class="card"><p class="small mute">Your data lives only on this device. Keep a backup file somewhere safe, like iCloud Drive or Google Drive.</p><div class="actions" style="margin-top:4px"><button data-act="export">Save backup file</button><button class="ghost" data-act="copy">Copy backup text</button><button class="ghost" data-act="import">Restore</button></div></div>
   <h2>Settings</h2><form id="settings" class="card grid2">
@@ -197,6 +211,67 @@ function more() {
   <div><label for="s-debt">Extra toward debts per paycheck ($)</label><input id="s-debt" type="number" step="0.01" min="0" value="${s.extraDebt || 0}"></div>
   <div style="align-self:end;padding-top:14px"><button>Save settings</button></div></form>
   <h2>Start over</h2><div class="card"><p class="mute small">Erases everything on this device. Save a backup first if you might want it back.</p><button class="danger" data-act="erase">Erase all data</button></div>`;
+}
+
+
+/* ---------- phase 3: debts, money owed to you, income history ---------- */
+const monthsText = m => m === null ? 'never at this rate' : m < 12 ? `${m} month${m === 1 ? '' : 's'}` : `${Math.floor(m / 12)} yr${m >= 24 ? 's' : ''}${m % 12 ? ` ${m % 12} mo` : ''}`;
+const monYr = d => d ? (([y, m]) => new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }))(d.split('-').map(Number)) : '';
+function debtCard() {
+  const sum = E.debtSummary(state, today());
+  if (!sum.debts.length) return '';
+  const hasExtra = sum.extraMonthly > 0, saved = E.r2(sum.totalInterestMin - sum.totalInterestExtra);
+  let h = `<h1>Debts</h1><section class="hero" style="padding:20px"><div class="label">Debt-free by</div><div class="big" style="font-size:clamp(34px,10vw,44px)">${sum.debtFree[hasExtra ? 'withExtra' : 'minOnly'] ? monYr(sum.debtFree[hasExtra ? 'withExtra' : 'minOnly']) : 'Not yet'}</div>
+    <div class="sub">${hasExtra ? `Paying ${fmt(state.settings.extraDebt)} extra per paycheck, smallest balance first. Saves ${fmt(saved)} in interest vs minimums only.` : 'Paying minimums only. Set an extra amount per paycheck under More to see how much sooner.'}</div></section>`;
+  h += `<div class="card list">` + sum.debts.map(d => {
+    const w = hasExtra ? d.withExtra : d.minOnly;
+    return `<div class="row${w.never ? ' short' : ''}">${ico('debt')}<div class="grow"><b>${esc(d.name)}</b><span class="tag">${fmt(d.balance)} at ${d.rate}% · about ${fmt(d.monthlyMin)}/month minimum</span>
+      <span class="tag">${w.never ? 'The minimum doesn’t cover the interest, so this never gets paid off.' : `Paid off ${monYr(w.payoff)} (${monthsText(w.months)}), ${fmt(w.interest)} interest`}${hasExtra && !d.minOnly.never && d.minOnly.months !== w.months ? ` · minimums only: ${monYr(d.minOnly.payoff)}` : ''}${hasExtra && d.minOnly.never ? ' · never on minimums only' : ''}</span></div></div>`;
+  }).join('') + `</div><p class="small mute" style="margin:8px 4px 0">Estimates assume the rate and minimum stay the same. Update each balance from your statement now and then.</p>`;
+  return h;
+}
+
+const REP_EXP = { once: 'One payment', weekly: 'Weekly', biweekly: 'Every 2 weeks', monthly: 'Monthly' };
+function expectedCard() {
+  const list = state.expected.filter(e => e.active !== false);
+  return (list.length ? `<div class="card list">${list.map(e => { const left = E.r2(e.total - (e.received || 0)); return `<div class="row">${ico('setaside')}<div class="grow"><b>${esc(e.name)}</b><span class="tag">${fmt(e.received || 0)} of ${fmt(e.total)} received · ${left > 0 ? `next ${fmt(Math.min(e.perPayment || left, left))} ${nice(e.nextDate)}` : 'paid in full'}</span><div class="bar"><i style="width:${Math.round(100 * (e.received || 0) / e.total)}%"></i></div></div>
+    ${left > 0 ? `<button class="ghost" style="min-height:38px;padding:0 14px;font-size:14px" data-recv="${e.id}">Got it</button>` : ''}<button class="icon" aria-label="Edit ${esc(e.name)}" data-edit-exp="${e.id}">✎</button></div>`; }).join('')}</div>`
+    : '<div class="card"><p class="mute" style="margin:0">Track money people owe you, like a loan you made, a reimbursement or contract work. It counts toward the look-ahead until it arrives.</p></div>') + '<div class="actions"><button data-act="addexp">+ Add money owed to you</button></div>';
+}
+function expForm(e) {
+  e = e || { name: '', total: '', received: 0, perPayment: '', repeat: 'once', nextDate: E.addDays(today(), 7) };
+  sheet(e.id ? 'Edit money owed to you' : 'Money owed to you', field('name', 'Who or what', e.name, 'text', 'required placeholder="Loan to Sam"') +
+    `<div class="grid2"><div>${field('total', 'Total owed ($)', e.total, 'number', 'required')}</div><div>${field('received', 'Already received ($)', e.received || 0, 'number')}</div></div>` +
+    select('repeat', 'How it arrives', REP_EXP, e.repeat) + `<div class="grid2"><div>${field('perPayment', 'Each payment ($)', e.perPayment || '', 'number')}</div><div>${field('nextDate', 'Next payment expected', e.nextDate, 'date', 'required')}</div></div>`,
+    v => set(s => { const ne = { ...e, name: v.name.trim(), total: num(v.total), received: num(v.received), repeat: v.repeat, perPayment: v.repeat === 'once' ? 0 : num(v.perPayment), nextDate: v.nextDate }; if (e.id) s.expected[s.expected.findIndex(x => x.id === e.id)] = ne; else s.expected.push({ ...ne, id: uid() }); }),
+    e.id && (() => set(s => { s.expected = s.expected.filter(x => x.id !== e.id); })));
+}
+function recvForm(e) {
+  const left = E.r2(e.total - (e.received || 0));
+  sheet(`Payment from ${e.name}`, field('amount', 'Amount received ($)', Math.min(e.perPayment || left, left), 'number', 'required') + field('date', 'Date received', today(), 'date', 'required') + '<p class="small mute">This adds it to your balance and your income history.</p>',
+    v => set(s => { const x = s.expected.find(y => y.id === e.id), amt = num(v.amount); x.received = E.r2((x.received || 0) + amt); s.balance = E.r2(s.balance + amt);
+      const step = { weekly: 7, biweekly: 14 }[x.repeat]; x.nextDate = step ? E.addDays(x.nextDate, step) : x.repeat === 'monthly' ? E.addMonths(x.nextDate, 1) : x.nextDate;
+      s.incomeLog.push({ id: uid(), date: v.date, amount: amt, source: 'exp:' + x.id, sourceName: x.name }); }));
+}
+
+function history() {
+  const st = E.incomeStats(state.incomeLog, today()), max = Math.max(1, ...st.months.flatMap(m => [m.thisYear, m.lastYear]));
+  const yoy = st.lastYearToDate > 0 ? Math.round(100 * (st.thisYear - st.lastYearToDate) / st.lastYearToDate) : null;
+  const srcMax = Math.max(1, ...Object.values(st.bySource));
+  let h = `<p class="small" style="margin:8px 4px 0"><a href="#more" style="color:var(--brand);font-weight:600;text-decoration:none">‹ More</a></p><h1>Income history</h1>
+  <div class="stats"><div class="stat"><span>This month</span><b class="money">${fmt(st.thisMonth)}</b></div><div class="stat"><span>This year</span><b class="money">${fmt(st.thisYear)}</b>${yoy !== null ? `<span style="color:${yoy >= 0 ? 'var(--brand)' : 'var(--red)'};font-weight:600">${yoy >= 0 ? '+' : ''}${yoy}% vs last year</span>` : ''}</div>
+  <div class="stat"><span>Last year</span><b class="money">${fmt(st.lastYear)}</b></div><div class="stat"><span>All time</span><b class="money">${fmt(st.lifetime)}</b></div></div>`;
+  if (!state.incomeLog.length) return h + '<div class="card"><p class="mute" style="margin:0">Your history builds as you log paychecks and payments.</p></div>';
+  h += `<h2>By source</h2><div class="card list">${Object.entries(st.bySource).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="row"><div class="grow"><b>${esc(k)}</b><div class="bar"><i style="width:${Math.round(100 * v / srcMax)}%"></i></div></div><span class="money">${fmt(v)}</span></div>`).join('')}</div>`;
+  h += `<div class="sechead"><h2>${st.year} vs ${st.year - 1}, by month</h2></div><div class="card list"><p class="small mute" style="margin:10px 0 2px"><span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:var(--brand)"></span> ${st.year} &nbsp; <span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:var(--mute);opacity:.45"></span> ${st.year - 1}</p>` +
+    st.months.map(m => `<div class="row" style="padding:8px 0"><div style="width:36px;flex:none;font-weight:600;font-size:14px">${new Date(2000, m.m - 1, 1).toLocaleDateString('en-US', { month: 'short' })}</div><div class="grow"><div class="bar" style="margin:0 0 3px"><i style="width:${Math.round(100 * m.thisYear / max)}%"></i></div><div class="bar" style="margin:0"><i style="width:${Math.round(100 * m.lastYear / max)}%;background:var(--mute);opacity:.45"></i></div></div><span class="money small" style="width:76px;text-align:right">${m.thisYear ? fmt(m.thisYear) : '<span class="mute">–</span>'}</span></div>`).join('') + `</div>`;
+  h += `<h2>Recent</h2><div class="card list">${[...state.incomeLog].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 15).map(x => `<div class="row">${ico('spend')}<div class="grow"><b>${esc(x.sourceName)}</b><span class="tag">${nice(x.date)}, ${x.date.slice(0, 4)}</span></div><span class="money">${fmt(x.amount)}</span></div>`).join('')}</div>
+  <div class="actions"><button class="ghost" data-act="addpast">+ Add past income</button></div><p class="small mute" style="margin:8px 4px">Add past income to fill in last year for the comparison. It doesn’t change your balance.</p>`;
+  return h;
+}
+function pastForm() {
+  sheet('Add past income', field('name', 'Source', state.incomes[0]?.name || '', 'text', 'required') + `<div class="grid2"><div>${field('amount', 'Amount ($)', '', 'number', 'required')}</div><div>${field('date', 'Date', '', 'date', 'required')}</div></div>`,
+    v => set(s => { s.incomeLog.push({ id: uid(), date: v.date, amount: num(v.amount), source: 'past', sourceName: v.name.trim() || 'Other' }); }));
 }
 
 /* ---------- forms in a bottom sheet ---------- */
@@ -250,12 +325,12 @@ function logForm() {
       s.balance = E.r2(s.balance + amount);
       const pc = { id: uid(), date: v.date, amount, source: v.src, ticked: {}, undo: {} };
       pc.plan = E.buildPlan(s, pc, { alreadyDeposited: true });
-      s.paychecks.push(pc); s.paychecks = s.paychecks.slice(-26); location.hash = 'plan';
+      s.paychecks.push(pc); s.paychecks = s.paychecks.slice(-26); s.incomeLog.push({ id: pc.id, date: pc.date, amount, source: v.src, sourceName: (s.incomes.find(i => i.id === v.src) || {}).name || 'Paycheck' }); location.hash = 'plan';
     }));
 }
 function importForm() {
   sheet('Restore a backup', `<label for="f-file">Choose a backup file</label><input id="f-file" type="file" accept=".json,application/json"><label for="f-text">Or paste the backup text</label><textarea id="f-text" name="text" rows="5"></textarea><p class="small mute">This replaces everything currently on this device.</p><p id="imp-err" class="small" style="color:var(--red)"></p>`,
-    v => { try { const d = JSON.parse(v.text); if (!d.version || !Array.isArray(d.bills)) throw 0; state = d; save(); } catch { $('#imp-err').textContent = 'That does not look like a Cashflow backup.'; return false; } });
+    v => { try { const d = JSON.parse(v.text); if (!d.version || !Array.isArray(d.bills)) throw 0; state = migrate(d); save(); } catch { $('#imp-err').textContent = 'That does not look like a Cashflow backup.'; return false; } });
   $('#f-file').onchange = async e => { const f = e.target.files[0]; if (f) $('#f-text').value = await f.text(); };
 }
 
@@ -263,13 +338,14 @@ function importForm() {
 function backupText() { state.lastBackup = today(); save(); return JSON.stringify(state, null, 1); }
 const ACT = {
   start: () => { state = blank(); save(); location.hash = 'income'; render(); },
-  sample: () => { state = sample(); save(); render(); },
+  sample: () => { state = migrate(sample()); save(); render(); },
   log: logForm, fixes: fixesForm,
   balance: () => sheet('Update balance', field('bal', 'Total across your accounts right now ($)', state.balance, 'text', 'required inputmode="decimal"'), v => set(s => { s.balance = Number(v.bal) || 0; })),
   addbill: () => billForm(), addgoal: () => goalForm(), addinc: () => incForm(),
   lower: () => set(s => { const c = s.paychecks.at(-1); const ns = c.plan.suggestedSpend; c.plan = E.buildPlan(s, c, { alreadyDeposited: true, minSpend: ns }); c.lowered = true; }),
   replan: () => set(s => { const c = s.paychecks.at(-1); c.plan = E.buildPlan(s, c, { alreadyDeposited: true }); c.lowered = false; }),
-  unlog: () => set(s => { const c = s.paychecks.pop(); s.balance = E.r2(s.balance - c.amount); }),
+  unlog: () => set(s => { const c = s.paychecks.pop(); s.balance = E.r2(s.balance - c.amount); s.incomeLog = s.incomeLog.filter(x => x.id !== c.id); }),
+  addexp: () => expForm(), addpast: () => pastForm(),
   export: () => { const url = URL.createObjectURL(new Blob([backupText()], { type: 'application/json' })); const a = Object.assign(document.createElement('a'), { href: url, download: `cashflow-backup-${today()}.json` }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); render(); },
   copy: async e => { try { await navigator.clipboard.writeText(backupText()); e.target.textContent = 'Copied'; } catch { e.target.textContent = 'Copy blocked here'; } },
   import: importForm,
@@ -286,6 +362,8 @@ document.addEventListener('click', e => {
   if (d.gup) return set(s => move(s.goals, d.gup, -1));
   if (d.editBill) return billForm(state.bills.find(b => b.id === d.editBill));
   if (d.editGoal) return goalForm(state.goals.find(g => g.id === d.editGoal));
+  if (d.recv) return recvForm(state.expected.find(e => e.id === d.recv));
+  if (d.editExp) return expForm(state.expected.find(e => e.id === d.editExp));
   if (d.editInc) return incForm(state.incomes.find(i => i.id === d.editInc));
 });
 document.addEventListener('change', e => {
@@ -308,9 +386,10 @@ document.addEventListener('submit', e => {
 
 function render() {
   const tab = (location.hash.slice(1) || 'home');
-  $('#nav').innerHTML = state ? TABS.map(([k, v]) => `<a href="#${k}" class="${k === tab ? 'on' : ''}"${k === tab ? ' aria-current="page"' : ''}>${IC[k]}${v}</a>`).join('') : '';
+  $('#nav').innerHTML = state ? TABS.map(([k, v]) => `<a href="#${k}" class="${k === ({ history: 'more', income: 'more' }[tab] || tab) ? 'on' : ''}">${IC[k]}${v}</a>`).join('') : '';
   if (!state) { $('#app').innerHTML = welcome(); return; }
-  const view = { home, plan, ahead, bills, goals, income, more }[tab] || home;
+  const navTab = { history: 'more', income: 'more' }[tab] || tab;
+  const view = { home, plan, ahead, bills, goals, income, more, history }[tab] || home;
   $('#app').innerHTML = view();
 }
 addEventListener('hashchange', render);

@@ -181,18 +181,20 @@
     if (cur && cur.plan) { // finish the current paycheck's plan first
       cur.plan.items.forEach((it, i) => {
         if (it.kind === 'spend' || it.kind === 'extra') s.balance = r2(s.balance - it.gets);
-        else if (!(cur.ticked || {})[i] && it.gets > 0) s = applyItem(s, it);
+        else if (!(cur.ticked || {})[i] && (it.gets > 0 || it.kind === 'bill' || it.kind === 'catchup')) s = applyItem(s, it);
       });
     }
     s.paychecks = [];
     const rows = [];
+    const exp = expectedDates(s, from, until); let ei = 0;
     for (const date of allPaydays(s, from, until)) {
+      while (ei < exp.length && toDay(exp[ei].date) <= toDay(date)) { s.balance = r2(s.balance + exp[ei].amount); ei++; }
       const amount = r2((s.incomes || []).filter(inc => payDates(inc, addDays(date, -1), date).length).reduce((a, inc) => a + (inc.amount || 0), 0));
       const p = buildPlan(s, { date, amount });
       s.balance = r2((s.balance || 0) + amount);
       for (const it of p.items) {
         if (it.kind === 'spend' || it.kind === 'extra') s.balance = r2(s.balance - it.gets);
-        else if (it.gets > 0) s = applyItem(s, it);
+        else if (it.gets > 0 || it.kind === 'bill' || it.kind === 'catchup') s = applyItem(s, it);
       }
       const short = p.items.filter(i => (i.kind === 'bill' || i.kind === 'catchup') && i.gets < i.need).map(i => ({ name: i.name, by: r2(i.need - i.gets) }));
       const paused = p.items.filter(i => (i.kind === 'setaside' || i.kind === 'goal') && i.gets < i.need).map(i => i.name);
@@ -202,6 +204,76 @@
     return rows;
   }
 
-  const api = { occurrences, simulate, buildPlan, applyItem, nextPayday, payDates, allPaydays, paychecksBefore, nextDue, addDays, addMonths, toDay, todayLocal, r2 };
+
+  /* ---------- Phase 3 ---------- */
+  const PER_MONTH = { weekly: 52 / 12, biweekly: 26 / 12, monthly: 1, quarterly: 1 / 3, yearly: 1 / 12, once: 0 };
+  const monthlyMin = b => (b.amount || 0) * (PER_MONTH[b.repeat] ?? 1);
+  function paychecksPerMonth(state, from) {
+    const n = allPaydays(state, from || todayLocal(), addDays(from || todayLocal(), 365)).length;
+    return n / 12;
+  }
+  /* Month-by-month payoff of every debt. extraMonthly goes to the smallest balance first,
+     and a paid-off debt's payment rolls into the next one (snowball). */
+  function debtPayoff(debts, extraMonthly, snowball) {
+    const ds = debts.filter(d => (d.debtBalance || 0) > 0).map(d => ({ id: d.id, bal: d.debtBalance, rate: (d.rate || 0) / 1200, min: monthlyMin(d), interest: 0, months: null }));
+    let freed = 0, m = 0;
+    while (ds.some(d => d.bal > 0.005) && m < 600) {
+      m++;
+      for (const d of ds) if (d.bal > 0) { const i = d.bal * d.rate; d.bal += i; d.interest += i; }
+      let pool = extraMonthly + (snowball ? freed : 0);
+      for (const d of ds) if (d.bal > 0) { const p = Math.min(d.min, d.bal); d.bal -= p; if (d.bal <= 0.005) { d.bal = 0; d.months = m; if (snowball) pool += d.min - p; freed += d.min; } }
+      for (const d of [...ds].filter(d => d.bal > 0).sort((a, b) => a.bal - b.bal)) {
+        if (pool <= 0) break;
+        const p = Math.min(pool, d.bal); d.bal -= p; pool -= p;
+        if (d.bal <= 0.005) { d.bal = 0; d.months = m; freed += d.min; }
+      }
+    }
+    return ds.map(d => ({ id: d.id, months: d.months, interest: r2(d.interest), never: d.months === null }));
+  }
+  function debtSummary(state, from) {
+    from = from || todayLocal();
+    const debts = (state.bills || []).filter(b => b.active !== false && b.isDebt && (b.debtBalance || 0) > 0);
+    const extra = ((state.settings || {}).extraDebt || 0) * paychecksPerMonth(state, from);
+    const base = debtPayoff(debts, 0, false), plus = debtPayoff(debts, extra, true);
+    const date = mo => mo === null ? null : addMonths(from, mo);
+    return {
+      extraMonthly: r2(extra),
+      debts: debts.sort((a, b) => a.debtBalance - b.debtBalance).map(d => {
+        const a = base.find(x => x.id === d.id), b = plus.find(x => x.id === d.id);
+        return { id: d.id, name: d.name, balance: d.debtBalance, rate: d.rate || 0, monthlyMin: r2(monthlyMin(d)),
+          minOnly: { payoff: date(a.months), months: a.months, interest: a.interest, never: a.never },
+          withExtra: { payoff: date(b.months), months: b.months, interest: b.interest, never: b.never } };
+      }),
+      totalInterestMin: r2(base.reduce((x, d) => x + d.interest, 0)),
+      totalInterestExtra: r2(plus.reduce((x, d) => x + d.interest, 0)),
+      debtFree: { minOnly: base.some(d => d.never) ? null : date(Math.max(0, ...base.map(d => d.months))), withExtra: plus.some(d => d.never) ? null : date(Math.max(0, ...plus.map(d => d.months))) }
+    };
+  }
+  /* Money owed to you: upcoming expected payments between from and to. */
+  const STEP = { weekly: d => addDays(d, 7), biweekly: d => addDays(d, 14), monthly: d => addMonths(d, 1) };
+  function expectedDates(state, from, to) {
+    const out = [];
+    for (const e of (state.expected || []).filter(e => e.active !== false)) {
+      let left = r2(e.total - (e.received || 0)), d = e.nextDate;
+      for (let k = 0; d && left > 0.005 && k < 400 && toDay(d) <= toDay(to); k++) {
+        const amt = r2(Math.min(e.perPayment || left, left));
+        if (toDay(d) > toDay(from)) out.push({ ref: e.id, name: e.name, date: d, amount: amt });
+        left = r2(left - amt); d = STEP[e.repeat] ? STEP[e.repeat](d) : null;
+      }
+    }
+    return out.sort((a, b) => a.date.localeCompare(b.date));
+  }
+  /* Income totals from the income log. */
+  function incomeStats(log, now) {
+    now = now || todayLocal();
+    const y = now.slice(0, 4), ym = now.slice(0, 7), ly = String(Number(y) - 1);
+    const sum = f => r2(log.filter(f).reduce((a, x) => a + x.amount, 0));
+    const bySource = {};
+    for (const x of log) { const k = x.sourceName || 'Other'; bySource[k] = r2((bySource[k] || 0) + x.amount); }
+    const months = Array.from({ length: 12 }, (_, i) => { const mm = String(i + 1).padStart(2, '0'); return { m: i + 1, thisYear: sum(x => x.date.startsWith(`${y}-${mm}`)), lastYear: sum(x => x.date.startsWith(`${ly}-${mm}`)) }; });
+    return { thisMonth: sum(x => x.date.startsWith(ym)), thisYear: sum(x => x.date.startsWith(y)), lastYear: sum(x => x.date.startsWith(ly)), lastYearToDate: sum(x => x.date.startsWith(ly) && x.date.slice(5) <= now.slice(5)), lifetime: sum(() => true), bySource, months, year: y };
+  }
+
+  const api = { debtSummary, debtPayoff, expectedDates, incomeStats, paychecksPerMonth, monthlyMin, occurrences, simulate, buildPlan, applyItem, nextPayday, payDates, allPaydays, paychecksBefore, nextDue, addDays, addMonths, toDay, todayLocal, r2 };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CashflowEngine = api;
 })(typeof window !== 'undefined' ? window : this);

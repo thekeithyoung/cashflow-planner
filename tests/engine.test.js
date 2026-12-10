@@ -55,3 +55,38 @@ assert.strictEqual(E.buildPlan(od2, { date: d0, amount: 1500 }).items.find(i => 
 const occ = E.occurrences(state, d0, E.addMonths(d0, 12));
 assert.strictEqual(occ.filter(o => o.bill.id === 'rent').length, 12);
 console.log('phase 2 tests pass');
+// ---- phase 3 ----
+// $1,000 at 0% with $100/month minimum: 10 months; with $100 extra: 5 months
+let ds = E.debtPayoff([{ id: 'a', debtBalance: 1000, rate: 0, amount: 100, repeat: 'monthly' }], 0, false);
+assert.strictEqual(ds[0].months, 10); assert.strictEqual(ds[0].interest, 0);
+ds = E.debtPayoff([{ id: 'a', debtBalance: 1000, rate: 0, amount: 100, repeat: 'monthly' }], 100, true);
+assert.strictEqual(ds[0].months, 5);
+// interest: $2,000 at 24% APR, $100/month -> 26 months, about $578 interest (standard amortization)
+ds = E.debtPayoff([{ id: 'b', debtBalance: 2000, rate: 24, amount: 100, repeat: 'monthly' }], 0, false);
+assert.strictEqual(ds[0].months, 26); assert.ok(Math.abs(ds[0].interest - 578) < 15, 'interest ' + ds[0].interest);
+// minimum below interest never pays off
+ds = E.debtPayoff([{ id: 'c', debtBalance: 10000, rate: 30, amount: 100, repeat: 'monthly' }], 0, false);
+assert.strictEqual(ds[0].never, true);
+// snowball: smallest first gets the extra
+ds = E.debtPayoff([{ id: 'big', debtBalance: 3000, rate: 20, amount: 60, repeat: 'monthly' }, { id: 'small', debtBalance: 400, rate: 20, amount: 25, repeat: 'monthly' }], 100, true);
+assert.ok(ds.find(d => d.id === 'small').months < 5);
+// expected payments: $600 owed, $200 monthly
+const ex = { expected: [{ id: 'e', name: 'Loan to Sam', total: 600, received: 0, perPayment: 200, repeat: 'monthly', nextDate: E.addDays(d0, 10) }] };
+assert.strictEqual(E.expectedDates(ex, d0, E.addMonths(d0, 12)).length, 3);
+assert.strictEqual(E.expectedDates({ expected: [{ ...ex.expected[0], received: 400 }] }, d0, E.addMonths(d0, 12)).length, 1);
+// look-ahead counts expected money: the tight property-tax case gets better
+const sim3 = E.simulate({ ...tight, expected: [{ id: 'e', name: 'Refund', total: 5000, received: 0, perPayment: 5000, repeat: 'once', nextDate: E.addDays(d0, 20) }] }, { from: d0, months: 6 });
+assert.ok(sim3.every(r => !r.short.some(x => x.name === 'Property tax')), 'expected payment covers tax');
+// income stats
+const st = E.incomeStats([{ date: '2026-12-01', amount: 100, sourceName: 'Job' }, { date: '2026-11-01', amount: 50, sourceName: 'Side' }, { date: '2025-12-01', amount: 80, sourceName: 'Job' }], '2026-12-10');
+assert.strictEqual(st.thisMonth, 100); assert.strictEqual(st.thisYear, 150); assert.strictEqual(st.lastYear, 80); assert.strictEqual(st.lifetime, 230); assert.strictEqual(st.bySource.Job, 180); assert.strictEqual(st.months[11].lastYear, 80);
+console.log('phase 3 tests pass');
+// regression: a bill fully covered by savings still gets marked paid and moves to its next date
+let pre = { ...state, bills: [{ id: 'r', name: 'Rent', amount: 900, due: E.addDays(d0, 3), repeat: 'monthly' }], setAside: { r: 900 }, balance: 1000 };
+let pl = E.buildPlan(pre, { date: d0, amount: 0 }, { alreadyDeposited: true });
+const ri = pl.items.find(i => i.ref === 'r'); assert.strictEqual(ri.need, 0);
+const after = E.applyItem(pre, ri); assert.strictEqual(after.balance, 100); assert.strictEqual(after.bills[0].due, E.addMonths(E.addDays(d0, 3), 1));
+// over 6 months the sample pays about 6 x $1,080 in monthly bills
+const sim4 = E.simulate(state, { from: d0, months: 6 });
+const paid = sim4.reduce((a, r) => a + r.billsPaid, 0); assert.ok(paid > 6000, 'bills keep cycling: ' + paid);
+console.log('regression tests pass');
