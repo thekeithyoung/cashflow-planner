@@ -60,7 +60,14 @@ function welcome() {
 function home() {
   const cur = state.paychecks.at(-1);
   const npd = E.nextPayday(state, today());
-  const soon = state.bills.filter(b => b.active !== false && E.toDay(b.due) <= E.toDay(E.addDays(today(), 7))).sort((a, b) => a.due.localeCompare(b.due));
+  const t0 = E.toDay(today());
+  const occ = [];
+  for (const b of state.bills.filter(b => b.active !== false)) {
+    let d = b.due;
+    for (let k = 0; d && k < 40 && E.toDay(d) <= t0 + 30; k++) { occ.push({ b, due: d, amount: k ? (b.partialOf || b.amount) : b.amount }); d = E.nextDue({ ...b, due: d }); }
+  }
+  occ.sort((a, b) => a.due.localeCompare(b.due));
+  const band = (lo, hi) => occ.filter(o => { const n = E.toDay(o.due) - t0; return n > lo && n <= hi; });
   const held = Object.values(state.setAside).reduce((a, b) => a + b, 0);
   let h = state.sample ? `<div class="alert ok small">You're looking at sample data. Erase it under Backup when you're ready for your own.</div>` : '';
   h += `<section class="hero"><div class="label">Safe to spend</div><div class="big">${fmt(cur ? cur.plan.spendTotal : 0)}</div>
@@ -68,8 +75,13 @@ function home() {
     <div class="actions"><button data-act="log">+ Log paycheck</button><button class="ghost" data-act="balance">Update balance</button></div></section>`;
   if (cur && cur.plan.shortBy > 0) h += shortAlert(cur);
   h += `<div class="stats"><div class="stat"><span>Balance</span><b class="money">${fmt(state.balance)}</b></div><div class="stat"><span>Next payday</span><b>${nice(npd)}</b></div><div class="stat"><span>Saved for later bills</span><b class="money">${fmt(held)}</b></div><div class="stat"><span>Cushion</span><b class="money">${fmt(state.settings.cushion)}</b></div></div>
-  <h2>Due in the next 7 days</h2>`;
-  h += soon.length ? `<div class="card list">${soon.map(b => { const late = E.toDay(b.due) < E.toDay(today()); return `<div class="row${late ? ' short' : ''}">${ico(late ? 'catchup' : 'bill')}<div class="grow"><b>${esc(b.name)}</b><span class="tag">${late ? 'Overdue since ' : 'Due '}${nice(b.due)}</span></div><span class="money">${fmt(b.amount)}</span></div>`; }).join('')}</div>` : `<div class="card"><p class="mute" style="margin:0">Nothing due this week.</p></div>`;
+`;
+  const row = o => { const late = E.toDay(o.due) < t0; return `<div class="row${late ? ' short' : ''}">${ico(late ? 'catchup' : o.b.isDebt ? 'debt' : 'bill')}<div class="grow"><b>${esc(o.b.name)}</b><span class="tag">${late ? 'Overdue since ' : 'Due '}${nice(o.due)}${late ? '' : ` · in ${E.toDay(o.due) - t0 === 0 ? 'today' : (E.toDay(o.due) - t0) + ' day' + (E.toDay(o.due) - t0 === 1 ? '' : 's')}`.replace('in today', 'today')}</span></div><span class="money">${fmt(o.amount)}</span></div>`; };
+  const section = (title, list, empty) => `<div class="sechead"><h2>${title}</h2>${list.length ? `<span class="money mute">${fmt(E.r2(list.reduce((a, o) => a + o.amount, 0)))}</span>` : ''}</div>` +
+    (list.length ? `<div class="card list">${list.map(row).join('')}</div>` : `<div class="card"><p class="mute small" style="margin:0">${empty}</p></div>`);
+  h += section('Next 7 days', band(-Infinity, 7), 'Nothing due this week.');
+  h += section('In 8 to 14 days', band(7, 14), 'Nothing due next week.');
+  h += section('In 15 to 30 days', band(14, 30), 'Nothing due in this stretch.');
   return h;
 }
 
