@@ -48,6 +48,7 @@ const IC = {
   bills: SVG('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>'),
   goals: SVG('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>'),
   ahead: SVG('<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>'),
+  spending: SVG('<path d="M5 8h14l1 12H4z"/><path d="M8.5 8V7a3.5 3.5 0 0 1 7 0v1"/>'),
   income: SVG('<path d="M12 19V5M5 12l7-7 7 7"/>'),
   more: SVG('<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>'),
   spend: SVG('<rect x="3" y="6" width="18" height="12" rx="3"/><circle cx="12" cy="12" r="2.5"/>'),
@@ -59,7 +60,7 @@ const IC = {
   extra: SVG('<path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z"/>')
 };
 const ico = k => `<span class="ico k-${k}">${IC[k]}</span>`;
-const TABS = [['home', 'Home'], ['plan', 'Plan'], ['ahead', 'Ahead'], ['bills', 'Bills'], ['goals', 'Goals'], ['more', 'More']];
+const TABS = [['home', 'Home'], ['plan', 'Plan'], ['ahead', 'Ahead'], ['bills', 'Bills'], ['spending', 'Spending'], ['more', 'More']];
 
 function sampleTx(A) {
   const list = [['KROGER #412', -86.4, 1], ['STARBUCKS 1182', -6.25, 1], ['SHELL OIL 5521', -41.1, 2], ['CHIPOTLE 0921', -13.8, 3], ['AMAZON MKTPLACE', -29.99, 4], ['NETFLIX.COM', -15.49, 5], ['KROGER #412', -64.15, 7], ['CVS PHARMACY 22', -18.6, 8], ['AMC THEATRES', -24, 9], ['TRADER JOES 118', -52.3, 10], ['UBER EATS', -27.4, 12], ['SHELL OIL 5521', -38.9, 13], ['TARGET 0044', -47.25, 15], ['KROGER #412', -91.05, 17], ['GREAT CLIPS', -22, 19], ['STARBUCKS 1182', -5.75, 20], ['DOORDASH', -31.2, 23], ['SHELL OIL 5521', -44, 26], ['KROGER #412', -73.4, 28], ['PETSMART 77', -35.6, 31], ['TARGET 0044', -21.8, 33], ['STARBUCKS 1182', -6.25, 35], ['KROGER #412', -68.9, 38], ['PIZZA HUT 441', -24.5, 40]];
@@ -107,7 +108,8 @@ function home() {
   occ.sort((a, b) => a.due.localeCompare(b.due));
   const band = (lo, hi) => occ.filter(o => { const n = E.toDay(o.due) - t0; return n > lo && n <= hi; });
   const held = Object.values(state.setAside).reduce((a, b) => a + b, 0);
-  let h = state.sample ? `<div class="alert ok small">You're looking at sample data. Erase it under More when you're ready for your own.</div>` : '';
+  let h = `<div class="tophead"><h1>Home</h1><button class="add" data-act="addtx" aria-label="Add a transaction">${SVG('<path d="M12 5v14M5 12h14"/>')}</button></div>`;
+  if (state.sample) h += `<div class="alert ok small">You're looking at sample data. Erase it under More when you're ready for your own.</div>`;
   h += backupNudge();
   h += `<section class="hero"><div class="label">Safe to spend</div><div class="big">${fmt(cur ? cur.plan.spendTotal : 0)}</div>
     <div class="sub">${cur ? `From your ${nice(cur.date)} paycheck` : 'Log a paycheck to get your plan'}</div>
@@ -219,9 +221,10 @@ function listScreen(title, intro, items, rowFn, addLabel, addAct) {
 const bills = () => debtCard() + listScreen('Bills', 'Top of the list is paid first when money is tight. Use the arrows to change the order.',
   state.bills.filter(b => b.active !== false), (b, i, arr) => `<div class="row edit">${ico(b.isDebt ? 'debt' : 'bill')}<div class="grow"><b>${i + 1}. ${esc(b.name)}</b><span class="tag">${REPEAT[b.repeat] || ''}, next due ${nice(b.due)}${b.isDebt ? `, debt balance ${fmt(b.debtBalance || 0)}` : ''}${state.setAside[b.id] ? `, ${fmt(state.setAside[b.id])} saved` : ''}</span></div><span class="money">${fmt(b.amount)}</span>
   <button class="icon" aria-label="Move ${esc(b.name)} up" data-up="${b.id}" ${i ? '' : 'disabled'}>↑</button><button class="icon" aria-label="Move ${esc(b.name)} down" data-down="${b.id}" ${i < arr.length - 1 ? '' : 'disabled'}>↓</button><button class="icon" aria-label="Edit ${esc(b.name)}" data-edit-bill="${b.id}">✎</button></div>`, 'Add bill or debt', 'addbill');
+const backToMore = `<p class="small" style="margin:8px 4px 0"><a href="#more" style="color:var(--brand);font-weight:600;text-decoration:none">‹ More</a></p>`;
 function goals() {
   const list = state.goals.filter(g => g.active !== false);
-  let h = `<h1>Goals</h1><p class="mute small">Goals get money after spending money and bills. Top of the list goes first.</p>`;
+  let h = `${backToMore}<h1>Goals</h1><p class="mute small">Goals get money after spending money and bills. Top of the list goes first.</p>`;
   if (!list.length) return h + `<div class="card"><p class="mute" style="margin:0">Nothing here yet.</p></div><div class="actions"><button data-act="addgoal">+ Add goal</button></div>`;
   const tot = list.reduce((a, g) => a + (g.saved || 0), 0), totT = list.reduce((a, g) => a + g.target, 0);
   h += `<div class="stats"><div class="stat"><span>Saved toward goals</span><b class="money">${fmt(E.r2(tot))}</b></div><div class="stat"><span>Still to go</span><b class="money">${fmt(E.r2(Math.max(0, totT - tot)))}</b></div></div>`;
@@ -256,11 +259,13 @@ const income = () => listScreen('Income', 'Add each source of money and how ofte
 const incRow = i => (`<div class="row">${ico('spend')}<div class="grow"><b>${esc(i.name)}</b><span class="tag">${SCHED[i.schedule.type]}${i.variable ? ', amount varies' : ''}</span></div><span class="money">${fmt(i.amount)}</span><button class="icon" aria-label="Edit ${esc(i.name)}" data-edit-inc="${i.id}">✎</button></div>`);
 
 function more() {
+  const gl = state.goals.filter(g => g.active !== false);
   const s = state.settings, age = state.lastBackup ? Math.floor(E.toDay(today()) - E.toDay(state.lastBackup)) : null;
   return `<h1>More</h1><h2>Income</h2>${incomeCard()}
   <a class="card row" href="#history" style="text-decoration:none;color:inherit;padding:14px 18px">${ico('extra')}<div class="grow"><b>Income history</b><span class="tag">This month ${fmt(E.incomeStats(state.incomeLog, today()).thisMonth)} · this year ${fmt(E.incomeStats(state.incomeLog, today()).thisYear)}</span></div><span class="mute" aria-hidden="true">›</span></a>
   <h2>Money owed to you</h2>${expectedCard()}
-  <h2>Spending</h2><a class="card row" href="#spending" style="text-decoration:none;color:inherit;padding:14px 18px">${ico('debt')}<div class="grow"><b>Spending and categories</b><span class="tag">Add spending by hand or import a CSV statement you downloaded</span></div><span class="mute" aria-hidden="true">›</span></a><h2>Backup</h2>
+  <h2>Goals</h2><a class="card row" href="#goals" style="text-decoration:none;color:inherit;padding:14px 18px">${ico('goal')}<div class="grow"><b>Savings goals</b><span class="tag">${gl.length ? `${fmt(E.r2(gl.reduce((a, g) => a + (g.saved || 0), 0)))} saved toward ${gl.length} goal${gl.length === 1 ? '' : 's'}` : 'Add something to save for'}</span></div><span class="mute" aria-hidden="true">›</span></a>
+  <h2>Backup</h2>
   <div class="card"><p class="small mute">${age === null ? '<b style="color:var(--red)">No backup yet.</b> ' : `Last backup ${nice(state.lastBackup)}${age ? ` (${age} day${age === 1 ? '' : 's'} ago)` : ', today'}. `}Your data lives only on this device. Keep a backup file somewhere safe, like iCloud Drive or Google Drive. You can protect it with a password.</p><div class="actions" style="margin-top:4px"><button data-act="backup">Back up now</button><button class="ghost" data-act="import">Restore</button></div></div>
   <h2>App lock</h2><div class="card">${lockKey ? `<p class="small mute"><b style="color:var(--brand)">On.</b> A PIN is needed to open Cashflow, and your data is stored encrypted on this device. It locks again after a minute in the background.</p><div class="actions" style="margin-top:4px"><button class="ghost" data-act="locknow">Lock now</button><button class="danger" data-act="lockoff">Turn off</button></div>` : `<p class="small mute">Ask for a PIN when Cashflow opens, and keep your data encrypted on this device.</p><button data-act="lockon">Set a PIN</button>`}</div>
   <h2>Settings</h2><form id="settings" class="card grid2">
@@ -317,7 +322,7 @@ function history() {
   const st = E.incomeStats(state.incomeLog, today()), max = Math.max(1, ...st.months.flatMap(m => [m.thisYear, m.lastYear]));
   const yoy = st.lastYearToDate > 0 ? Math.round(100 * (st.thisYear - st.lastYearToDate) / st.lastYearToDate) : null;
   const srcMax = Math.max(1, ...Object.values(st.bySource));
-  let h = `<p class="small" style="margin:8px 4px 0"><a href="#more" style="color:var(--brand);font-weight:600;text-decoration:none">‹ More</a></p><h1>Income history</h1>
+  let h = `${backToMore}<h1>Income history</h1>
   <div class="stats"><div class="stat"><span>This month</span><b class="money">${fmt(st.thisMonth)}</b></div><div class="stat"><span>This year</span><b class="money">${fmt(st.thisYear)}</b>${yoy !== null ? `<span style="color:${yoy >= 0 ? 'var(--brand)' : 'var(--red)'};font-weight:600">${yoy >= 0 ? '+' : ''}${yoy}% vs last year</span>` : ''}</div>
   <div class="stat"><span>Last year</span><b class="money">${fmt(st.lastYear)}</b></div><div class="stat"><span>All time</span><b class="money">${fmt(st.lifetime)}</b></div></div>`;
   if (!state.incomeLog.length) return h + '<div class="card"><p class="mute" style="margin:0">Your history builds as you log paychecks and payments.</p></div>';
@@ -444,7 +449,7 @@ function spending() {
   const [y, m] = spendMonth.split('-').map(Number), from = `${spendMonth}-01`, to = E.addDays(E.addMonths(from, 1, 1), -1);
   const sp = E.spendingByCategory(state.transactions, from, to), max = Math.max(1, ...sp.byCategory.map(x => x[1]));
   const prev = E.spendingByCategory(state.transactions, E.addMonths(from, -1, 1), E.addDays(from, -1)).total;
-  let h = `<p class="small" style="margin:8px 4px 0"><a href="#home" style="color:var(--brand);font-weight:600;text-decoration:none">‹ Home</a></p><h1>Spending</h1>
+  let h = `<h1>Spending</h1>
   <div class="actions" style="margin-top:6px"><button data-act="addtx">+ Add spending</button><button class="ghost" data-act="importcsv">Import CSV</button></div>
   <div class="card" style="padding:14px"><div class="calhead"><button class="icon" data-smonth="-1" aria-label="Previous month">‹</button><b>${new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</b><button class="icon" data-smonth="1" aria-label="Next month">›</button></div>
   <div style="text-align:center;margin:6px 0 4px"><div class="big" style="font-size:40px;color:var(--ink)">${fmt(sp.total)}</div><span class="small mute">${prev ? `${sp.total <= prev ? fmt(E.r2(prev - sp.total)) + ' less' : fmt(E.r2(sp.total - prev)) + ' more'} than last month` : 'spent this month'}</span></div>`;
@@ -638,10 +643,10 @@ document.addEventListener('submit', e => {
 
 function render() {
   const tab = (location.hash.slice(1) || 'home');
-  $('#nav').innerHTML = state ? TABS.map(([k, v]) => `<a href="#${k}" class="${k === ({ history: 'more', income: 'more', spending: 'home' }[tab] || tab) ? 'on' : ''}">${IC[k]}${v}</a>`).join('') : '';
+  $('#nav').innerHTML = state ? TABS.map(([k, v]) => `<a href="#${k}" class="${k === ({ history: 'more', income: 'more', goals: 'more' }[tab] || tab) ? 'on' : ''}">${IC[k]}${v}</a>`).join('') : '';
   if (locked) { $('#nav').innerHTML = ''; $('#app').innerHTML = lockScreen(); setTimeout(() => $('#u-pin')?.focus(), 0); return; }
   if (!state) { $('#app').innerHTML = welcome(); return; }
-  const navTab = { history: 'more', income: 'more' }[tab] || tab;
+  const navTab = { history: 'more', income: 'more', goals: 'more' }[tab] || tab;
   const view = { home, plan, ahead, bills, goals, income, more, history, spending }[tab] || home;
   $('#app').innerHTML = view();
 }
