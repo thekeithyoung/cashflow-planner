@@ -143,3 +143,12 @@ E.deleteCategory(cs, 'Food shop', 'Other');
 assert.strictEqual(cs.transactions[0].category, 'Other'); assert.strictEqual(cat('KROGER'), 'Other'); assert.ok(!cs.categories.includes('Food shop'));
 E.addCategory(cs, 'Groceries'); assert.strictEqual(cat('KROGER'), 'Groceries');
 console.log('category tests pass');
+// ---- safe to spend ----
+const man = (amount, date) => ({ date, amount: -amount, manual: true });
+const safe = transactions => E.safeToSpend({ ...live, transactions });
+const full = pay.plan.spendTotal;
+assert.deepStrictEqual(safe([]), { total: full, spent: 0, left: full, over: 0 });
+assert.strictEqual(safe([man(20, d0), man(5.5, A(2)), man(99, A(-1)), { date: A(1), amount: -900 }]).left, E.r2(full - 25.5)); // not older or imported ones
+assert.deepStrictEqual(safe([man(full + 10, A(1))]), { total: full, spent: full + 10, left: 0, over: 10 });
+assert.strictEqual(E.safeToSpend({ paychecks: [] }).left, 0);
+console.log('safe to spend tests pass');

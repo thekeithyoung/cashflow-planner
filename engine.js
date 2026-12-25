@@ -74,6 +74,15 @@
   const purchasesTaken = (state, from) => r2((state.transactions || [])
     .filter(t => t.fromBalance && (!from || toDay(t.date) >= toDay(from))).reduce((a, t) => a - t.amount, 0));
 
+  /* What's left of the latest paycheck's spending money after purchases added by hand since it.
+     Imported transactions are left out: a statement also lists bills and purchases already entered. */
+  function safeToSpend(state) {
+    const cur = (state.paychecks || []).at(-1); if (!cur || !cur.plan) return { total: 0, spent: 0, left: 0, over: 0 };
+    const total = cur.plan.spendTotal, spent = r2((state.transactions || [])
+      .filter(t => t.manual && toDay(t.date) >= toDay(cur.date)).reduce((a, t) => a - t.amount, 0));
+    return { total, spent, left: r2(Math.max(0, total - spent)), over: r2(Math.max(0, spent - total)) };
+  }
+
   function buildPlan(state, paycheck, opts = {}) {
     const st = state.settings || {};
     const date = paycheck.date;
@@ -435,6 +444,6 @@
     return { done: false, perMonth: r2(perDay * 30.44), finish, onTrack: goal.targetDate ? toDay(finish) <= toDay(goal.targetDate) : null };
   }
 
-  const api = { parseCSV, parseAmount, parseDate, guessColumns, toTransactions, mergeTransactions, categorize, ruleKey, spendingByCategory, goalPace, CATEGORIES, defaultCategories, categoryError, addCategory, renameCategory, deleteCategory, debtSummary, debtPayoff, expectedDates, incomeStats, paychecksPerMonth, monthlyMin, occurrences, simulate, purchasesTaken, restoreSnapshot, buildPlan, applyItem, nextPayday, payDates, allPaydays, paychecksBefore, nextDue, addDays, addMonths, toDay, todayLocal, r2 };
+  const api = { parseCSV, parseAmount, parseDate, guessColumns, toTransactions, mergeTransactions, categorize, ruleKey, spendingByCategory, goalPace, CATEGORIES, defaultCategories, categoryError, addCategory, renameCategory, deleteCategory, debtSummary, debtPayoff, expectedDates, incomeStats, paychecksPerMonth, monthlyMin, occurrences, simulate, purchasesTaken, safeToSpend, restoreSnapshot, buildPlan, applyItem, nextPayday, payDates, allPaydays, paychecksBefore, nextDue, addDays, addMonths, toDay, todayLocal, r2 };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CashflowEngine = api;
 })(typeof window !== 'undefined' ? window : this);

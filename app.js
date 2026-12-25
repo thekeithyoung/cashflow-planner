@@ -98,6 +98,7 @@ function welcome() {
 }
 
 function home() {
+  const safe = E.safeToSpend(state);
   const cur = state.paychecks.at(-1);
   const npd = E.nextPayday(state, today());
   const t0 = E.toDay(today());
@@ -112,8 +113,8 @@ function home() {
   let h = `<div class="tophead"><h1>Home</h1><button class="add" data-act="addtx" aria-label="Add a transaction">${SVG('<path d="M12 5v14M5 12h14"/>')}</button></div>`;
   if (state.sample) h += `<div class="alert ok small">You're looking at sample data. Erase it under More when you're ready for your own.</div>`;
   h += backupNudge();
-  h += `<section class="hero"><div class="label">Safe to spend</div><div class="big">${fmt(cur ? cur.plan.spendTotal : 0)}</div>
-    <div class="sub">${cur ? `From your ${nice(cur.date)} paycheck` : 'Log a paycheck to get your plan'}</div>
+  h += `<section class="hero"><div class="label">Safe to spend</div><div class="big">${fmt(safe.left)}</div>
+    <div class="sub">${cur ? (safe.over ? `${fmt(safe.over)} over the ${fmt(safe.total)} from your ${nice(cur.date)} paycheck` : safe.spent ? `${fmt(safe.spent)} spent of ${fmt(safe.total)} from your ${nice(cur.date)} paycheck` : `From your ${nice(cur.date)} paycheck`) : 'Log a paycheck to get your plan'}</div>
     <div class="actions"><button data-act="log">+ Log paycheck</button><button class="ghost" data-act="balance">Update balance</button></div></section>`;
   if (cur && cur.plan.shortBy > 0) h += shortAlert(cur);
   const warn = lookAhead().find(r => r.shortBy > 0);
@@ -461,7 +462,7 @@ function spending() {
   const tx = state.transactions.filter(t => t.date >= from && t.date <= to).sort((a, b) => b.date.localeCompare(a.date) || 0);
   if (tx.length) h += `<h2>Transactions</h2><p class="small mute" style="margin:0 4px 8px">Change a category and Cashflow remembers it for that store next time.</p><div class="card list">${tx.map(t => `<div class="row"><div class="grow"><b style="font-size:15px">${esc(t.desc)}</b><span class="tag">${nice(t.date)}</span>
     <select class="catsel" data-txcat="${t.id}" aria-label="Category for ${esc(t.desc)}">${[...state.categories, 'Other', 'Income', 'Transfer'].map(c => `<option ${c === t.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div><span class="money"${t.amount > 0 ? ' style="color:var(--brand)"' : ''}>${t.amount > 0 ? '+' : ''}${fmt(Math.abs(t.amount))}</span><button class="icon" aria-label="Delete ${esc(t.desc)}" data-deltx="${t.id}">×</button></div>`).join('')}</div>`;
-  return h + `<p class="small mute" style="margin:12px 4px">Purchases you add by hand lower your balance, and deleting one puts the money back. Imported statements don’t change your balance.</p>`;
+  return h + `<p class="small mute" style="margin:12px 4px">Purchases you add by hand lower your balance and safe to spend, and deleting one puts the money back. Imported statements don’t change either.</p>`;
 }
 const catOptions = skip => Object.fromEntries([...state.categories, 'Other'].filter(c => c !== skip).map(c => [c, c]));
 function categories() {
@@ -486,7 +487,7 @@ function delCatForm(name) {
 function txForm() {
   sheet('Add spending', `<div class="grid2"><div>${field('amount', 'Amount ($)', '', 'number', 'required inputmode="decimal"')}</div><div>${field('date', 'Date', today(), 'date', 'required')}</div></div>${field('desc', 'What for', '', 'text', 'required placeholder="Groceries at Kroger"')}` +
     select('category', 'Category', catOptions(), 'Other') +
-    `<p class="small mute">This lowers your balance, now ${fmt(state.balance)}.</p>`,
+    `<p class="small mute">This lowers your balance (now ${fmt(state.balance)}) and your safe to spend.</p>`,
     v => set(s => { const amt = E.r2(num(v.amount)); s.balance = E.r2(s.balance - amt); s.transactions.push({ id: uid(), date: v.date, desc: v.desc.trim(), amount: -amt, category: v.category, manual: true, fromBalance: true }); }));
   $('#f-desc').addEventListener('input', e => { const c = E.categorize({ desc: e.target.value, amount: -1 }, state.catRules, state.catAlias); if (c !== 'Other') $('#f-category').value = c; });
 }
