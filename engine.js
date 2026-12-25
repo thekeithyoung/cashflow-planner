@@ -69,6 +69,20 @@
      1 cushion held back, 2 minimum spending, 3 bills due before next payday by priority,
      4 overdue catch-up by priority, 5 set-asides for later bills, 6 goals, 7 extra debt payoff
      (smallest balance first), 8 the rest is extra spending. */
+  /* Purchases marked fromBalance have already lowered the balance.
+     Total of those dated on or after `from` (all of them without it). */
+  const purchasesTaken = (state, from) => r2((state.transactions || [])
+    .filter(t => t.fromBalance && (!from || toDay(t.date) >= toDay(from))).reduce((a, t) => a - t.amount, 0));
+
+  /* What's left of the latest paycheck's spending money after purchases added by hand since it.
+     Imported transactions are left out: a statement also lists bills and purchases already entered. */
+  function safeToSpend(state) {
+    const cur = (state.paychecks || []).at(-1); if (!cur || !cur.plan) return { total: 0, spent: 0, left: 0, over: 0 };
+    const total = cur.plan.spendTotal, spent = r2((state.transactions || [])
+      .filter(t => t.manual && toDay(t.date) >= toDay(cur.date)).reduce((a, t) => a - t.amount, 0));
+    return { total, spent, left: r2(Math.max(0, total - spent)), over: r2(Math.max(0, spent - total)) };
+  }
+
   function buildPlan(state, paycheck, opts = {}) {
     const st = state.settings || {};
     const date = paycheck.date;
@@ -76,7 +90,9 @@
     const held = Object.values(state.setAside || {}).reduce((a, b) => a + b, 0);
     const cushion = st.cushion ?? 100;
     const minSpend = opts.minSpend ?? (st.minSpend ?? 200);
-    const balance = (state.balance || 0) + (opts.alreadyDeposited ? 0 : paycheck.amount);
+    const balance = (state.balance || 0) + (opts.alreadyDeposited
+      ? purchasesTaken(state, date) // already spent out of this paycheck's spending money
+      : paycheck.amount);
     let left = r2(balance - held - cushion);
     const available = Math.max(0, left);
     left = available;
@@ -129,6 +145,12 @@
     };
   }
 
+  /* Go back to a snapshot taken before a tick, keeping changes to purchases and categories since. */
+  function restoreSnapshot(state, prev) {
+    return { ...state, ...prev, paychecks: state.paychecks, transactions: state.transactions, catRules: state.catRules, categories: state.categories, catAlias: state.catAlias,
+      balance: r2((prev.balance || 0) + purchasesTaken(prev) - purchasesTaken(state)) };
+  }
+
   /* Apply a ticked plan item to the state (returns a new state). */
   function applyItem(state, item) {
     const s = JSON.parse(JSON.stringify(state));
@@ -179,9 +201,11 @@
     s.setAside = s.setAside || {};
     const cur = (s.paychecks || []).at(-1);
     if (cur && cur.plan) { // finish the current paycheck's plan first
+      // only the spending money that purchases haven't used yet is still to leave the balance
+      s.balance = r2(s.balance - Math.max(0, cur.plan.spendTotal - purchasesTaken(s, cur.date)));
       cur.plan.items.forEach((it, i) => {
-        if (it.kind === 'spend' || it.kind === 'extra') s.balance = r2(s.balance - it.gets);
-        else if (!(cur.ticked || {})[i] && (it.gets > 0 || it.kind === 'bill' || it.kind === 'catchup')) s = applyItem(s, it);
+        if (it.kind === 'spend' || it.kind === 'extra') return;
+        if (!(cur.ticked || {})[i] && (it.gets > 0 || it.kind === 'bill' || it.kind === 'catchup')) s = applyItem(s, it);
       });
     }
     s.paychecks = [];
@@ -365,14 +389,41 @@
     ['Transfer', /transfer|xfer|zelle|venmo|paypal|cash app|atm|withdrawal|payment thank you|autopay/i]
   ];
   const ruleKey = d => String(d || '').toLowerCase().replace(/[#*]?\d[\d\s#*-]*/g, ' ').replace(/[^a-z& ]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 3).join(' ');
-  function categorize(t, rules) {
+  /* The user's own category list. Other, Income and Transfer always exist.
+     catAlias says where the built-in store matching goes once a built-in category is renamed or deleted. */
+  const FIXED = ['Other', 'Income', 'Transfer'];
+  const defaultCategories = () => CATEGORIES.filter(c => !FIXED.includes(c));
+  const cleanName = n => String(n || '').replace(/\s+/g, ' ').trim();
+  function categoryError(state, name, except) {
+    const n = cleanName(name).toLowerCase();
+    if (!n) return 'Enter a name.';
+    return [...state.categories, ...FIXED].some(c => c !== except && c.toLowerCase() === n) ? 'You already have a category with that name.' : null;
+  }
+  function addCategory(state, name) {
+    const n = cleanName(name); state.categories.push(n); delete state.catAlias[n];
+  }
+  function repoint(state, from, to) {
+    for (const t of state.transactions) if (t.category === from) t.category = to;
+    for (const k of Object.keys(state.catRules)) if (state.catRules[k] === from) state.catRules[k] = to;
+    for (const k of Object.keys(state.catAlias)) if (state.catAlias[k] === from) state.catAlias[k] = to;
+    if (CATEGORIES.includes(from) && !state.catAlias[from]) state.catAlias[from] = to;
+    delete state.catAlias[to];
+  }
+  function renameCategory(state, from, name) {
+    const to = cleanName(name); if (to === from) return;
+    state.categories = state.categories.map(c => c === from ? to : c); repoint(state, from, to);
+  }
+  function deleteCategory(state, name, moveTo) {
+    state.categories = state.categories.filter(c => c !== name); repoint(state, name, moveTo);
+  }
+  function categorize(t, rules, alias) {
     const k = ruleKey(t.desc); if (rules && rules[k]) return rules[k];
     if (t.amount > 0) return /transfer|xfer|zelle|venmo|refund/i.test(t.desc) ? 'Transfer' : 'Income';
-    for (const [c, re] of KEYWORDS) if (re.test(t.desc)) return c;
+    for (const [c, re] of KEYWORDS) if (re.test(t.desc)) return (alias && alias[c]) || c;
     return 'Other';
   }
   function spendingByCategory(txns, from, to) {
-    const out = {}; let total = 0;
+    const out = Object.create(null); let total = 0;
     for (const t of txns) {
       if (t.amount >= 0 || t.category === 'Transfer' || t.category === 'Income') continue;
       if (toDay(t.date) < toDay(from) || toDay(t.date) > toDay(to)) continue;
@@ -393,6 +444,6 @@
     return { done: false, perMonth: r2(perDay * 30.44), finish, onTrack: goal.targetDate ? toDay(finish) <= toDay(goal.targetDate) : null };
   }
 
-  const api = { parseCSV, parseAmount, parseDate, guessColumns, toTransactions, mergeTransactions, categorize, ruleKey, spendingByCategory, goalPace, CATEGORIES, debtSummary, debtPayoff, expectedDates, incomeStats, paychecksPerMonth, monthlyMin, occurrences, simulate, buildPlan, applyItem, nextPayday, payDates, allPaydays, paychecksBefore, nextDue, addDays, addMonths, toDay, todayLocal, r2 };
+  const api = { parseCSV, parseAmount, parseDate, guessColumns, toTransactions, mergeTransactions, categorize, ruleKey, spendingByCategory, goalPace, CATEGORIES, defaultCategories, categoryError, addCategory, renameCategory, deleteCategory, debtSummary, debtPayoff, expectedDates, incomeStats, paychecksPerMonth, monthlyMin, occurrences, simulate, purchasesTaken, safeToSpend, restoreSnapshot, buildPlan, applyItem, nextPayday, payDates, allPaydays, paychecksBefore, nextDue, addDays, addMonths, toDay, todayLocal, r2 };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CashflowEngine = api;
 })(typeof window !== 'undefined' ? window : this);

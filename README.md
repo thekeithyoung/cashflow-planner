@@ -45,7 +45,7 @@ The Ahead tab plays out the next 6 months of paychecks (regular income at its us
 
 ## Spending and goals
 
-- **Spending** (Home card, or More): add purchases by hand, or import a CSV statement you downloaded from your bank yourself. The file is read on the device; nothing connects to a bank. Columns are guessed (date, description, amount, or separate money in/out) and can be changed; repeat imports skip duplicates. Purchases are sorted into categories by keywords, and changing a category teaches it for that store. Tracking only: it doesn't change your balance.
+- **Spending** (Spending tab, or + on Home): add purchases by hand, or import a CSV statement you downloaded from your bank yourself. The file is read on the device; nothing connects to a bank. Columns are guessed (date, description, amount, or separate money in/out) and can be changed; repeat imports skip duplicates. Purchases are sorted into categories by keywords, and changing a category teaches it for that store. Add, rename or delete categories with Edit categories. Purchases added by hand lower your balance and safe to spend, and deleting one restores it; imported statements are for tracking only.
 - **Goal charts** (More > Goals): a progress ring, saved over time, and a projected finish date at your current pace, compared with the target date.
 
 Run all tests: `node tests/engine.test.js && node tests/crypto.test.js`

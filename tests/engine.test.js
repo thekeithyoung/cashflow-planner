@@ -117,3 +117,38 @@ assert.strictEqual(sp.total, 70); assert.deepStrictEqual(sp.byCategory, [['Groce
 const gp = E.goalPace({ target: 1000, saved: 400, targetDate: '2027-06-01', history: [{ date: '2026-10-01', saved: 0 }, { date: '2026-11-26', saved: 400 }] }, '2026-12-01');
 assert.ok(gp.finish > '2027-02-15' && gp.finish < '2027-03-10', gp.finish); assert.strictEqual(gp.onTrack, true);
 console.log('phase 5 tests pass');
+// ---- purchases lower the balance ----
+const buy = (s, amount, date) => ({ ...s, balance: E.r2(s.balance - amount), transactions: [...(s.transactions || []), { id: 'p' + amount, date, desc: 'x', amount: -amount, category: 'Other', fromBalance: true }] });
+const paidIn = { ...state, balance: 1700 }, pay = { id: 'pc', date: d0, amount: 1500, ticked: {} };
+pay.plan = E.buildPlan(paidIn, pay, { alreadyDeposited: true });
+const live = { ...paidIn, paychecks: [pay] }, bought = buy(live, 50, A(1));
+// recalculating after a purchase gives the same plan, not a fresh spending allowance
+assert.deepStrictEqual(E.buildPlan(bought, pay, { alreadyDeposited: true }), pay.plan);
+// a purchase within the spending money doesn't change the look-ahead
+assert.deepStrictEqual(E.simulate(bought, { from: d0 }), E.simulate(live, { from: d0 }));
+// unticking keeps purchases made since the tick, and their effect on the balance
+const ticked = { ...E.applyItem(live, pay.plan.items.find(i => i.name === 'Rent')), paychecks: live.paychecks };
+const back = E.restoreSnapshot(buy(ticked, 50, A(1)), live);
+assert.strictEqual(back.balance, 1650); assert.strictEqual(back.transactions.length, 1); assert.strictEqual(back.bills[0].due, A(3));
+// imported transactions never count
+assert.strictEqual(E.purchasesTaken({ transactions: [{ date: d0, amount: -9 }] }), 0);
+console.log('purchase tests pass');
+// ---- editable categories ----
+const cs = { categories: E.defaultCategories(), catAlias: {}, catRules: { joe: 'Groceries' }, transactions: [{ desc: 'KROGER', amount: -5, category: 'Groceries' }] };
+const cat = desc => E.categorize({ desc, amount: -5 }, cs.catRules, cs.catAlias);
+E.renameCategory(cs, 'Groceries', '  Food  shop ');
+assert.strictEqual(cs.transactions[0].category, 'Food shop'); assert.strictEqual(cs.catRules.joe, 'Food shop'); assert.strictEqual(cat('KROGER'), 'Food shop');
+assert.ok(E.categoryError(cs, 'food shop')); assert.ok(E.categoryError(cs, 'transfer')); assert.ok(E.categoryError(cs, ' ')); assert.strictEqual(E.categoryError(cs, 'FOOD SHOP', 'Food shop'), null);
+E.deleteCategory(cs, 'Food shop', 'Other');
+assert.strictEqual(cs.transactions[0].category, 'Other'); assert.strictEqual(cat('KROGER'), 'Other'); assert.ok(!cs.categories.includes('Food shop'));
+E.addCategory(cs, 'Groceries'); assert.strictEqual(cat('KROGER'), 'Groceries');
+console.log('category tests pass');
+// ---- safe to spend ----
+const man = (amount, date) => ({ date, amount: -amount, manual: true });
+const safe = transactions => E.safeToSpend({ ...live, transactions });
+const full = pay.plan.spendTotal;
+assert.deepStrictEqual(safe([]), { total: full, spent: 0, left: full, over: 0 });
+assert.strictEqual(safe([man(20, d0), man(5.5, A(2)), man(99, A(-1)), { date: A(1), amount: -900 }]).left, E.r2(full - 25.5)); // not older or imported ones
+assert.deepStrictEqual(safe([man(full + 10, A(1))]), { total: full, spent: full + 10, left: 0, over: 10 });
+assert.strictEqual(E.safeToSpend({ paychecks: [] }).left, 0);
+console.log('safe to spend tests pass');
