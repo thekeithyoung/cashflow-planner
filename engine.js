@@ -74,12 +74,13 @@
   const purchasesTaken = (state, from) => r2((state.transactions || [])
     .filter(t => t.fromBalance && (!from || toDay(t.date) >= toDay(from))).reduce((a, t) => a - t.amount, 0));
 
-  /* What's left of the latest paycheck's spending money after purchases added by hand since it.
-     Imported transactions are left out: a statement also lists bills and purchases already entered. */
+  /* A purchase that uses up spending money: added by hand, or imported and taken off the balance. */
+  const isPurchase = t => !!(t.manual || t.fromBalance);
+  /* What's left of the latest paycheck's spending money after purchases since it. */
   function safeToSpend(state) {
     const cur = (state.paychecks || []).at(-1); if (!cur || !cur.plan) return { total: 0, spent: 0, left: 0, over: 0 };
     const total = cur.plan.spendTotal, spent = r2((state.transactions || [])
-      .filter(t => t.manual && toDay(t.date) >= toDay(cur.date)).reduce((a, t) => a - t.amount, 0));
+      .filter(t => isPurchase(t) && toDay(t.date) >= toDay(cur.date)).reduce((a, t) => a - t.amount, 0));
     return { total, spent, left: r2(Math.max(0, total - spent)), over: r2(Math.max(0, spent - total)) };
   }
 
@@ -374,6 +375,32 @@
     for (const t of incoming) { const k = txKey(t); if (seen.get(k)) { seen.set(k, seen.get(k) - 1); continue; } added.push(t); }
     return added;
   }
+  /* A bill this transaction probably paid: the same amount, or a matching name and a close amount. */
+  function matchBill(t, bills) {
+    const amt = -t.amount, desc = t.desc.toLowerCase().split(/[^a-z]+/);
+    return (bills || []).find(b => {
+      const full = b.partialOf || b.amount;
+      if (Math.abs(b.amount - amt) < 0.005 || Math.abs(full - amt) < 0.005) return true;
+      return Math.abs(full - amt) <= full * 0.25 && b.name.toLowerCase().split(/[^a-z]+/).some(w => w.length > 3 && desc.includes(w));
+    }) || null;
+  }
+  /* Sort a statement into new transactions, ones already imported, and ones already added by hand
+     (same amount, posted from a day before to 5 days after). Each new row says whether to take it off the
+     balance: purchases dated `since` or later that don't look like a bill. */
+  function planImport(state, incoming, since) {
+    const existing = state.transactions, exact = new Set(incoming.map(txKey));
+    const fresh = mergeTransactions([...existing, ...existing.filter(t => t.importedAs).map(t => t.importedAs)], incoming);
+    const hand = existing.filter(t => t.manual && !t.importedAs && !exact.has(txKey(t))), rows = [], linked = [];
+    for (const t of fresh) {
+      const gap = h => toDay(t.date) - toDay(h.date);
+      const h = hand.filter(h => Math.abs(h.amount - t.amount) < 0.005 && gap(h) >= -1 && gap(h) <= 5).sort((a, b) => Math.abs(gap(a)) - Math.abs(gap(b)))[0];
+      if (h) { hand.splice(hand.indexOf(h), 1); linked.push({ id: h.id, importedAs: { date: t.date, desc: t.desc, amount: t.amount } }); continue; }
+      const purchase = t.amount < 0 && categorize(t, state.catRules, state.catAlias) !== 'Transfer';
+      const bill = purchase ? matchBill(t, state.bills) : null;
+      rows.push({ t, purchase, bill: bill && bill.name, take: purchase && !bill && toDay(t.date) >= toDay(since) });
+    }
+    return { rows, linked, skipped: incoming.length - fresh.length };
+  }
   const CATEGORIES = ['Groceries', 'Dining out', 'Gas & transport', 'Shopping', 'Bills & utilities', 'Health', 'Entertainment', 'Personal care', 'Kids & pets', 'Gifts & giving', 'Other', 'Income', 'Transfer'];
   const KEYWORDS = [
     ['Groceries', /grocer|supermarket|kroger|safeway|aldi|whole foods|trader joe|publix|wegmans|heb\b|food lion|costco|sam'?s club|market/i],
@@ -444,6 +471,6 @@
     return { done: false, perMonth: r2(perDay * 30.44), finish, onTrack: goal.targetDate ? toDay(finish) <= toDay(goal.targetDate) : null };
   }
 
-  const api = { parseCSV, parseAmount, parseDate, guessColumns, toTransactions, mergeTransactions, categorize, ruleKey, spendingByCategory, goalPace, CATEGORIES, defaultCategories, categoryError, addCategory, renameCategory, deleteCategory, debtSummary, debtPayoff, expectedDates, incomeStats, paychecksPerMonth, monthlyMin, occurrences, simulate, purchasesTaken, safeToSpend, restoreSnapshot, buildPlan, applyItem, nextPayday, payDates, allPaydays, paychecksBefore, nextDue, addDays, addMonths, toDay, todayLocal, r2 };
+  const api = { parseCSV, parseAmount, parseDate, guessColumns, toTransactions, mergeTransactions, planImport, isPurchase, categorize, ruleKey, spendingByCategory, goalPace, CATEGORIES, defaultCategories, categoryError, addCategory, renameCategory, deleteCategory, debtSummary, debtPayoff, expectedDates, incomeStats, paychecksPerMonth, monthlyMin, occurrences, simulate, purchasesTaken, safeToSpend, restoreSnapshot, buildPlan, applyItem, nextPayday, payDates, allPaydays, paychecksBefore, nextDue, addDays, addMonths, toDay, todayLocal, r2 };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CashflowEngine = api;
 })(typeof window !== 'undefined' ? window : this);

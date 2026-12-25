@@ -439,7 +439,7 @@ let spendMonth = null;
 function spendCard() {
   const cur = state.paychecks.at(-1);
   if (!state.transactions.length) return `<a class="card row" href="#spending" style="text-decoration:none;color:inherit;padding:14px 18px">${ico('debt')}<div class="grow"><b>Track your spending</b><span class="tag">Add purchases by hand or import a statement file</span></div><span class="mute" aria-hidden="true">›</span></a>`;
-  const from = cur ? cur.date : E.addDays(today(), -13), sp = E.spendingByCategory(state.transactions, from, today());
+  const from = cur ? cur.date : E.addDays(today(), -13), sp = E.spendingByCategory(cur ? state.transactions.filter(E.isPurchase) : state.transactions, from, today());
   const budget = cur ? cur.plan.spendTotal : null, pct = budget ? Math.min(100, Math.round(100 * sp.total / Math.max(1, budget))) : 0, over = budget !== null && sp.total > budget;
   return `<a class="card" href="#spending" style="display:block;text-decoration:none;color:inherit"><div style="display:flex;justify-content:space-between;align-items:baseline"><b>Spent since ${cur ? 'payday' : 'two weeks ago'}</b><span class="money" style="${over ? 'color:var(--red)' : ''}">${fmt(sp.total)}${budget !== null ? `<span class="mute" style="font-weight:500"> of ${fmt(budget)}</span>` : ''}</span></div>
     ${budget !== null ? `<div class="bar${over ? ' over' : ''}" style="height:8px"><i style="width:${pct}%${over ? ';background:var(--red)' : ''}"></i></div>` : ''}
@@ -462,7 +462,7 @@ function spending() {
   const tx = state.transactions.filter(t => t.date >= from && t.date <= to).sort((a, b) => b.date.localeCompare(a.date) || 0);
   if (tx.length) h += `<h2>Transactions</h2><p class="small mute" style="margin:0 4px 8px">Change a category and Cashflow remembers it for that store next time.</p><div class="card list">${tx.map(t => `<div class="row"><div class="grow"><b style="font-size:15px">${esc(t.desc)}</b><span class="tag">${nice(t.date)}</span>
     <select class="catsel" data-txcat="${t.id}" aria-label="Category for ${esc(t.desc)}">${[...state.categories, 'Other', 'Income', 'Transfer'].map(c => `<option ${c === t.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div><span class="money"${t.amount > 0 ? ' style="color:var(--brand)"' : ''}>${t.amount > 0 ? '+' : ''}${fmt(Math.abs(t.amount))}</span><button class="icon" aria-label="Delete ${esc(t.desc)}" data-deltx="${t.id}">×</button></div>`).join('')}</div>`;
-  return h + `<p class="small mute" style="margin:12px 4px">Purchases you add by hand lower your balance and safe to spend, and deleting one puts the money back. Imported statements don’t change either.</p>`;
+  return h + `<p class="small mute" style="margin:12px 4px">Purchases you add, and imported ones you tick, lower your balance and safe to spend. Deleting one puts the money back.</p>`;
 }
 const catOptions = skip => Object.fromEntries([...state.categories, 'Other'].filter(c => c !== skip).map(c => [c, c]));
 function categories() {
@@ -492,24 +492,43 @@ function txForm() {
   $('#f-desc').addEventListener('input', e => { const c = E.categorize({ desc: e.target.value, amount: -1 }, state.catRules, state.catAlias); if (c !== 'Other') $('#f-category').value = c; });
 }
 function csvForm() {
-  let rows = null, map = null;
+  let rows = null, map = null, inc = null;
+  // a balance typed in on a given day already includes that day's purchases
+  let since = state.balanceAsOf ? E.addDays(state.balanceAsOf, 1) : state.paychecks.at(-1)?.date || today();
   sheet('Import a statement (CSV)', `<p class="small mute">Download a CSV file of transactions from your bank’s website, then choose it here. The file is read on this device and never uploaded.</p>
     <label for="f-csv">CSV file</label><input id="f-csv" type="file" accept=".csv,text/csv,text/plain"><div id="csv-map"></div><p id="csv-msg" class="small" style="color:var(--red)"></p>`, () => {
       if (!rows) { $('#csv-msg').textContent = 'Choose a file first.'; return false; }
-      const inc = preview(); if (!inc) return false;
-      set(s => { for (const t of inc.added) { t.id = uid(); t.category = E.categorize(t, s.catRules, s.catAlias); s.transactions.push(t); } s.lastImport = { date: today(), added: inc.added.length, skipped: inc.skipped }; });
-      spendMonth = inc.added.length ? inc.added.map(t => t.date).sort().at(-1).slice(0, 7) : spendMonth; location.hash = 'spending';
+      if (!inc) return false;
+      set(s => {
+        for (const { t, take } of inc.rows) {
+          t.id = uid(); t.category = E.categorize(t, s.catRules, s.catAlias);
+          if (take) { t.fromBalance = true; s.balance = E.r2(s.balance + t.amount); }
+          s.transactions.push(t);
+        }
+        for (const l of inc.linked) s.transactions.find(t => t.id === l.id).importedAs = l.importedAs;
+        s.lastImport = { date: today(), added: inc.rows.length, skipped: inc.skipped + inc.linked.length };
+      });
+      spendMonth = inc.rows.length ? inc.rows.map(r => r.t.date).sort().at(-1).slice(0, 7) : spendMonth; location.hash = 'spending';
     });
   const f = $('#sheet form'), saveBtn = f.querySelector('button:not([type])'); saveBtn.textContent = 'Import'; saveBtn.disabled = true;
   const colSel = (name, label, val, allowNone) => `<div><label for="m-${name}">${label}</label><select id="m-${name}" data-m="${name}">${allowNone ? `<option value="-1" ${val < 0 ? 'selected' : ''}>(none)</option>` : ''}${rows[0].map((h, i) => `<option value="${i}" ${i === val ? 'selected' : ''}>${map.hasHeader ? esc(h || `Column ${i + 1}`) : `Column ${i + 1} (e.g. ${esc(String(h).slice(0, 18))})`}</option>`).join('')}</select></div>`;
   function preview() {
-    const flip = $('#m-sign')?.value === 'positive';
-    const all = E.toTransactions(rows, map, flip), added = E.mergeTransactions(state.transactions, all);
-    const box = $('#csv-prev'); if (!box) return null;
-    if (!all.length) { box.innerHTML = '<p class="small" style="color:var(--red)">No transactions found with these columns. Try different choices above.</p>'; saveBtn.disabled = true; return null; }
-    saveBtn.disabled = !added.length;
-    box.innerHTML = `<p class="small"><b>${added.length}</b> new transaction${added.length === 1 ? '' : 's'}${all.length - added.length ? `, ${all.length - added.length} already imported (skipped)` : ''}.</p><div class="card list" style="margin:8px 0">${all.slice(0, 5).map(t => `<div class="row" style="padding:8px 0"><div class="grow"><b style="font-size:14px">${esc(t.desc)}</b><span class="tag">${nice(t.date)}, ${t.date.slice(0, 4)} · ${esc(E.categorize(t, state.catRules, state.catAlias))}</span></div><span class="money" style="font-size:14px">${t.amount > 0 ? '+' : ''}${fmt(t.amount)}</span></div>`).join('')}</div><p class="small mute">Check that purchases show as minus amounts. If they don’t, change “Purchases show as”.</p>`;
-    return { added, skipped: all.length - added.length };
+    const flip = $('#m-sign')?.value === 'positive', all = E.toTransactions(rows, map, flip), box = $('#csv-prev'); inc = null; if (!box) return;
+    if (!all.length) { box.innerHTML = '<p class="small" style="color:var(--red)">No transactions found with these columns. Try different choices above.</p>'; saveBtn.disabled = true; return; }
+    inc = E.planImport(state, all, since);
+    inc.rows.sort((a, b) => b.t.date.localeCompare(a.t.date));
+    saveBtn.disabled = !inc.rows.length && !inc.linked.length;
+    const n = inc.rows.length, notes = [inc.skipped && `${inc.skipped} already imported`, inc.linked.length && `${inc.linked.length} you already added by hand`].filter(Boolean);
+    box.innerHTML = `<p class="small" style="margin-top:14px"><b>${n}</b> new transaction${n === 1 ? '' : 's'}${notes.length ? `. Skipping ${notes.join(' and ')}` : ''}.</p>
+      ${inc.rows.some(r => r.purchase) ? `<label for="m-since">Take purchases off my balance from</label><input id="m-since" type="date" value="${since}">
+      <p class="small mute" style="margin-top:6px">Pick the first day your balance in Cashflow doesn’t include yet. Ticked purchases come off your balance and safe to spend.</p>` : ''}
+      <div class="card list" style="margin:8px 0">${inc.rows.map((r, i) => `<label class="row" for="m-t${i}" style="padding:8px 0;margin:0;font-weight:400"><div class="grow"><b style="font-size:14px">${esc(r.t.desc)}</b><span class="tag">${nice(r.t.date)}, ${r.t.date.slice(0, 4)} · ${r.bill ? `Looks like your ${esc(r.bill)} bill. Tick that in Plan instead` : esc(E.categorize(r.t, state.catRules, state.catAlias))}</span></div><span class="money" style="font-size:14px">${r.t.amount > 0 ? '+' : ''}${fmt(r.t.amount)}</span>${r.purchase ? `<input type="checkbox" id="m-t${i}" data-take="${i}" aria-label="Take ${esc(r.t.desc)} off my balance" ${r.take ? 'checked' : ''}>` : '<span style="width:26px;flex:none"></span>'}</label>`).join('')}</div>
+      <p class="small" id="csv-total"></p><p class="small mute">Check that purchases show as minus amounts. If they don’t, change “Purchases show as”.</p>`;
+    total();
+  }
+  function total() {
+    const taken = E.r2(inc.rows.reduce((a, r) => a - (r.take ? r.t.amount : 0), 0));
+    $('#csv-total').innerHTML = taken ? `<b>${fmt(taken)}</b> comes off your balance: ${fmt(state.balance)} becomes <b>${fmt(E.r2(state.balance - taken))}</b>.` : 'Your balance stays the same.';
   }
   function draw() {
     const split = map.amount < 0;
@@ -518,7 +537,9 @@ function csvForm() {
       ${split ? '' : `<div><label for="m-sign">Purchases show as</label><select id="m-sign"><option value="negative">Minus amounts (-25.00)</option><option value="positive">Plus amounts (25.00)</option></select></div>`}</div>
       <label class="check" style="margin-top:10px"><input type="checkbox" id="m-split" ${split ? 'checked' : ''}> Money in and out are in separate columns</label><div id="csv-prev"></div>`;
     $('#csv-map').onchange = e => {
-      const k = e.target.dataset.m;
+      const k = e.target.dataset.m, i = e.target.dataset.take;
+      if (i !== undefined) { inc.rows[i].take = e.target.checked; return total(); }
+      if (e.target.id === 'm-since') since = e.target.value || since;
       if (e.target.id === 'm-split') { if (e.target.checked) { map.debit = map.amount >= 0 ? map.amount : 0; map.credit = -1; map.amount = -1; } else { map.amount = map.debit >= 0 ? map.debit : 0; map.debit = map.credit = -1; } return draw(); }
       if (k) map[k] = k === 'order' ? e.target.value : Number(e.target.value);
       preview();
@@ -612,7 +633,7 @@ const ACT = {
   log: logForm, addtx: () => txForm(), addcat: () => catForm(), editcats: () => { location.hash = 'categories'; }, importcsv: () => csvForm(), fixes: fixesForm, backup: backupForm, lockon: lockOnForm, locknow: lockNow,
   lockoff: () => sheet('Turn off app lock?', '<p class="small mute">Cashflow will open without a PIN, and your data will be stored on this device without encryption.</p>', () => { lockKey = null; lockSalt = null; save(); }),
   snooze: () => set(s => { s.backupSnooze = E.addDays(today(), 3); }),
-  balance: () => sheet('Update balance', field('bal', 'Total across your accounts right now ($)', state.balance, 'text', 'required inputmode="decimal"'), v => set(s => { s.balance = Number(v.bal) || 0; })),
+  balance: () => sheet('Update balance', field('bal', 'Total across your accounts right now ($)', state.balance, 'text', 'required inputmode="decimal"'), v => set(s => { s.balance = Number(v.bal) || 0; s.balanceAsOf = today(); })),
   addbill: () => billForm(), addgoal: () => goalForm(), addinc: () => incForm(),
   lower: () => set(s => { const c = s.paychecks.at(-1); const ns = c.plan.suggestedSpend; c.plan = E.buildPlan(s, c, { alreadyDeposited: true, minSpend: ns }); c.lowered = true; }),
   replan: () => set(s => { const c = s.paychecks.at(-1); c.plan = E.buildPlan(s, c, { alreadyDeposited: true }); c.lowered = false; }),
