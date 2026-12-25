@@ -35,6 +35,8 @@ p{margin:0 0 12px}.mute{color:var(--mute)}.small{font-size:14px}
 .hero .sub{opacity:.8;font-size:14px}
 .hero .actions{position:relative;z-index:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.hero .actions button{padding:0 12px}
 .hero button{background:#fff;color:#0e5b61;border-color:#fff}.hero button.ghost{background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.3)}
+.tophead{display:flex;justify-content:space-between;align-items:center;margin:0 4px 14px}.tophead h1{margin:0}
+button.add{width:46px;padding:0;display:grid;place-items:center;flex:none}button.add svg{width:22px;height:22px}
 .stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0}
 .stat{background:var(--card);border-radius:18px;padding:14px 16px;box-shadow:var(--shadow)}
 .stat span{display:block;font-size:13px;color:var(--mute);font-weight:500}.stat b{font-size:19px}
@@ -87,7 +89,7 @@ details summary{cursor:pointer;padding:8px 0}
 .ticked .grow b{text-decoration:line-through;color:var(--mute)}.ticked .money{color:var(--mute)}
 nav{position:fixed;left:50%;bottom:max(14px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(560px,calc(100% - 24px));display:flex;justify-content:space-between;padding:6px;border-radius:24px;background:light-dark(rgba(255,255,255,.82),rgba(20,26,34,.85));backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 10px 30px -8px rgba(16,24,40,.25),0 0 0 1px var(--line);z-index:5}
 nav:empty{display:none}
-nav a{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 2px;border-radius:18px;color:var(--mute);text-decoration:none;font-size:11px;font-weight:600}
+nav a{flex:1 1 auto;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 2px;border-radius:18px;color:var(--mute);text-decoration:none;font-size:11px;font-weight:600}
 nav a svg{width:22px;height:22px}
 nav a.on{color:var(--brand);background:var(--soft)}
 .sheet{position:fixed;inset:0;background:rgba(10,14,19,.45);backdrop-filter:blur(2px);display:flex;align-items:flex-end;justify-content:center;z-index:10;animation:fade .15s}
