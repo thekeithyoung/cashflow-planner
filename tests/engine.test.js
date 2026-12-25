@@ -152,3 +152,16 @@ assert.strictEqual(safe([man(20, d0), man(5.5, A(2)), man(99, A(-1)), { date: A(
 assert.deepStrictEqual(safe([man(full + 10, A(1))]), { total: full, spent: full + 10, left: 0, over: 10 });
 assert.strictEqual(E.safeToSpend({ paychecks: [] }).left, 0);
 console.log('safe to spend tests pass');
+// ---- imports that lower the balance ----
+const imp = { catRules: {}, catAlias: {}, bills: state.bills, transactions: [{ id: 'h', date: '2026-12-12', desc: 'coffee', amount: -6.25, manual: true, fromBalance: true }] };
+const T = (date, desc, amount) => ({ date, desc, amount });
+const stmt = [T('2026-12-05', 'TARGET', -30), T('2026-12-13', 'STARBUCKS 1', -6.25), T('2026-12-14', 'STARBUCKS 2', -6.25), T('2026-12-14', 'LANDLORD ACH', -900), T('2026-12-15', 'CITY ELECTRIC CO', -112.4), T('2026-12-15', 'PAYROLL', 1500), T('2026-12-16', 'KROGER', -80)];
+const pi = E.planImport(imp, stmt, '2026-12-11');
+assert.deepStrictEqual(pi.linked.map(l => [l.id, l.importedAs.desc]), [['h', 'STARBUCKS 1']]); // only one of the two is the hand-added coffee
+assert.deepStrictEqual(pi.rows.filter(r => r.take).map(r => r.t.desc), ['STARBUCKS 2', 'KROGER']);
+assert.deepStrictEqual(pi.rows.filter(r => r.bill).map(r => r.bill), ['Rent', 'Electric']);
+// importing the same statement again adds nothing
+const after2 = { ...imp, transactions: [{ ...imp.transactions[0], importedAs: pi.linked[0].importedAs }, ...pi.rows.map(r => r.t)] };
+const again = E.planImport(after2, stmt, '2026-12-11'); assert.strictEqual(again.rows.length + again.linked.length, 0); assert.strictEqual(again.skipped, 7);
+assert.strictEqual(safe([{ date: A(1), amount: -40, fromBalance: true }]).left, E.r2(full - 40));
+console.log('import tests pass');
