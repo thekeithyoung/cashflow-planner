@@ -16,7 +16,7 @@ let state = migrate(load());
 function migrate(s) {
   if (!s) return s;
   s.expected = s.expected || []; s.transactions = s.transactions || []; s.catRules = s.catRules || {};
-  s.categories = s.categories || E.defaultCategories(); s.catAlias = s.catAlias || {};
+  s.categories = s.categories || E.defaultCategories(); s.catAlias = s.catAlias || {}; s.catBudgets = s.catBudgets || {};
   for (const g of s.goals || []) if (!g.history) g.history = [{ date: E.todayLocal(), saved: g.saved || 0 }];
   if (!s.incomeLog) s.incomeLog = (s.paychecks || []).map(p => ({ id: p.id, date: p.date, amount: p.amount, source: p.source, sourceName: (s.incomes.find(i => i.id === p.source) || {}).name || 'Paycheck' }));
   return s;
@@ -79,7 +79,7 @@ function sample() {
     goals: [{ id: uid(), name: 'Emergency fund', target: 1000, saved: 0, targetDate: A(140) },
             { id: uid(), name: 'Vacation', target: 2000, saved: 0, fixed: 50 }], sample: true,
     expected: [{ id: uid(), name: 'Tax refund', total: 800, received: 0, perPayment: 0, repeat: 'once', nextDate: A(21) }],
-    transactions: sampleTx(A),
+    transactions: sampleTx(A), catBudgets: { Groceries: 400, 'Dining out': 90, 'Gas & transport': 150 },
     incomeLog: Array.from({ length: 52 }, (_, i) => ({ id: uid(), date: A(-14 * (i + 1)), amount: i < 26 ? 1500 : 1400, source: 'job', sourceName: 'Main job' })) };
   st.bills.push({ id: uid(), name: 'Store card', amount: 25, due: A(18), repeat: 'monthly', isDebt: true, debtBalance: 450, rate: 26 },
     { id: uid(), name: 'Credit card', amount: 75, due: A(22), repeat: 'monthly', isDebt: true, debtBalance: 2400, rate: 22.9 });
@@ -449,15 +449,22 @@ const CAT_COLORS = ['#0f766e', '#0e7490', '#2e90fa', '#7a5af8', '#ee46bc', '#f79
 function spending() {
   spendMonth = spendMonth || today().slice(0, 7);
   const [y, m] = spendMonth.split('-').map(Number), from = `${spendMonth}-01`, to = E.addDays(E.addMonths(from, 1, 1), -1);
-  const sp = E.spendingByCategory(state.transactions, from, to), max = Math.max(1, ...sp.byCategory.map(x => x[1]));
+  const sp = E.spendingByCategory(state.transactions, from, to);
   const prev = E.spendingByCategory(state.transactions, E.addMonths(from, -1, 1), E.addDays(from, -1)).total;
   let h = `<h1>Spending</h1>
   <div class="actions" style="margin-top:6px"><button data-act="addtx">+ Add spending</button><button class="ghost" data-act="importcsv">Import CSV</button><button class="ghost" data-act="editcats">Edit categories</button></div>
   <div class="card" style="padding:14px"><div class="calhead"><button class="icon" data-smonth="-1" aria-label="Previous month">‹</button><b>${new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</b><button class="icon" data-smonth="1" aria-label="Next month">›</button></div>
   <div style="text-align:center;margin:6px 0 4px"><div class="big" style="font-size:40px;color:var(--ink)">${fmt(sp.total)}</div><span class="small mute">${prev ? `${sp.total <= prev ? fmt(E.r2(prev - sp.total)) + ' less' : fmt(E.r2(sp.total - prev)) + ' more'} than last month` : 'spent this month'}</span></div>`;
-  if (sp.byCategory.length) h += `<div class="stackbar">${sp.byCategory.map(([c, v], i) => `<i style="width:${(100 * v / sp.total).toFixed(2)}%;background:${CAT_COLORS[i % CAT_COLORS.length]}" title="${esc(c)}"></i>`).join('')}</div>` +
-    sp.byCategory.map(([c, v], i) => `<div class="row" style="padding:10px 0"><i class="dot" style="width:10px;height:10px;background:${CAT_COLORS[i % CAT_COLORS.length]}"></i><div class="grow"><b>${esc(c)}</b><div class="bar" style="margin-top:4px"><i style="width:${Math.round(100 * v / max)}%;background:${CAT_COLORS[i % CAT_COLORS.length]}"></i></div></div><span class="money">${fmt(v)}</span><span class="small mute" style="width:38px;text-align:right">${Math.round(100 * v / sp.total)}%</span></div>`).join('');
+  const b = E.budgetRows(state, sp.byCategory), color = i => CAT_COLORS[i % CAT_COLORS.length];
+  if (b.budget) h += `<p class="small" style="text-align:center;margin:0;font-weight:600;color:${b.left < 0 ? 'var(--red)' : 'var(--brand)'}">${b.left < 0 ? `${fmt(-b.left)} over the ${fmt(b.budget)} budgeted` : `${fmt(b.left)} left of ${fmt(b.budget)} budgeted`}</p>`;
+  if (sp.byCategory.length) h += `<div class="stackbar">${sp.byCategory.map(([c, v], i) => `<i style="width:${(100 * v / sp.total).toFixed(2)}%;background:${color(i)}" title="${esc(c)}"></i>`).join('')}</div>`;
   else h += `<p class="mute small" style="text-align:center">No spending recorded this month.</p>`;
+  h += b.rows.map((r, i) => {
+    const over = r.left !== null && r.left < 0;
+    return `<div class="row catrow"><i class="dot" style="width:10px;height:10px;background:${color(i)}"></i><div class="grow"><b>${esc(r.name)}</b>
+      ${r.budget ? `<div class="bar"><i style="width:${Math.min(100, Math.round(100 * r.spent / r.budget))}%;background:${over ? 'var(--red)' : color(i)}"></i></div>` : ''}
+      <div class="catline"><span><b class="money">${fmt(r.spent)}</b> spent</span><button class="link${over ? ' over' : ''}" data-budget="${esc(r.name)}" aria-label="${r.budget ? 'Change' : 'Set'} budget for ${esc(r.name)}">${!r.budget ? 'Set budget' : over ? `<b class="money">${fmt(-r.left)}</b> over ${fmt(r.budget)}` : `<b class="money">${fmt(r.left)}</b> left of ${fmt(r.budget)}`}</button></div></div></div>`;
+  }).join('');
   h += `</div>`;
   const tx = state.transactions.filter(t => t.date >= from && t.date <= to).sort((a, b) => b.date.localeCompare(a.date) || 0);
   if (tx.length) h += `<h2>Transactions</h2><p class="small mute" style="margin:0 4px 8px">Change a category and Cashflow remembers it for that store next time.</p><div class="card list">${tx.map(t => `<div class="row"><div class="grow"><b style="font-size:15px">${esc(t.desc)}</b><span class="tag">${nice(t.date)}</span>
@@ -467,15 +474,21 @@ function spending() {
 const catOptions = skip => Object.fromEntries([...state.categories, 'Other'].filter(c => c !== skip).map(c => [c, c]));
 function categories() {
   const count = c => state.transactions.filter(t => t.category === c).length, used = n => n ? `${n} transaction${n === 1 ? '' : 's'}` : 'Not used yet';
+  const budget = c => state.catBudgets[c] ? ` · ${fmt(state.catBudgets[c])} a month` : '';
   return `<p class="small" style="margin:8px 4px 0"><a href="#spending" style="color:var(--brand);font-weight:600;text-decoration:none">‹ Spending</a></p><h1>Categories</h1>
-  <p class="mute small">Renaming a category updates everything already in it. Other, Income and Transfer are always there.</p>
-  <div class="card list">${state.categories.map((c, i) => `<div class="row"><div class="grow"><b>${esc(c)}</b><span class="tag">${used(count(c))}</span></div><button class="icon" aria-label="Rename ${esc(c)}" data-edit-cat="${i}">✎</button><button class="icon" aria-label="Delete ${esc(c)}" data-del-cat="${i}">×</button></div>`).join('') || '<p class="mute" style="margin:12px 0">No categories of your own yet.</p>'}</div>
+  <p class="mute small">Renaming a category updates everything already in it. Budgets are per month. Other, Income and Transfer are always there.</p>
+  <div class="card list">${state.categories.map((c, i) => `<div class="row"><div class="grow"><b>${esc(c)}</b><span class="tag">${used(count(c))}${budget(c)}</span></div><button class="icon" aria-label="Edit ${esc(c)}" data-edit-cat="${i}">✎</button><button class="icon" aria-label="Delete ${esc(c)}" data-del-cat="${i}">×</button></div>`).join('') || '<p class="mute" style="margin:12px 0">No categories of your own yet.</p>'}<div class="row"><div class="grow"><b>Other</b><span class="tag">${used(count('Other'))}${budget('Other')}</span></div><button class="icon" aria-label="Edit budget for Other" data-budget="Other">✎</button></div></div>
   <div class="actions"><button data-act="addcat">+ Add category</button></div>`;
 }
+const budgetField = c => field('budget', 'Monthly budget ($), optional', state.catBudgets[c] || '', 'number', 'inputmode="decimal" placeholder="No budget"');
+function budgetForm(c) {
+  sheet(`${c} budget`, budgetField(c) + '<p class="small mute" style="margin-top:8px">Applies to every month. Leave it blank for no budget.</p>', v => set(s => E.setCategoryBudget(s, c, v.budget)));
+}
 function catForm(old) {
-  sheet(old ? 'Rename category' : 'Add category', field('name', 'Name', old || '', 'text', 'required maxlength="30"') + '<p id="cat-err" class="small" style="color:var(--red);margin-top:8px"></p>', v => {
+  const at = state.categories.indexOf(old);
+  sheet(old ? 'Edit category' : 'Add category', field('name', 'Name', old || '', 'text', 'required maxlength="30"') + budgetField(old) + '<p id="cat-err" class="small" style="color:var(--red);margin-top:8px"></p>', v => {
     const err = E.categoryError(state, v.name, old); if (err) { $('#cat-err').textContent = err; return false; }
-    set(s => old ? E.renameCategory(s, old, v.name) : E.addCategory(s, v.name));
+    set(s => { if (old) E.renameCategory(s, old, v.name); else E.addCategory(s, v.name); E.setCategoryBudget(s, old ? s.categories[at] : s.categories.at(-1), v.budget); });
   });
 }
 function delCatForm(name) {
@@ -658,6 +671,7 @@ document.addEventListener('click', e => {
   if (d.up) return set(s => move(s.bills, d.up, -1));
   if (d.down) return set(s => move(s.bills, d.down, 1));
   if (d.editCat) return catForm(state.categories[d.editCat]);
+  if (d.budget) return budgetForm(d.budget);
   if (d.delCat) return delCatForm(state.categories[d.delCat]);
   if (d.gup) return set(s => move(s.goals, d.gup, -1));
   if (d.editBill) return billForm(state.bills.find(b => b.id === d.editBill));
