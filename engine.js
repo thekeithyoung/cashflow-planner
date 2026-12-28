@@ -148,7 +148,7 @@
 
   /* Go back to a snapshot taken before a tick, keeping changes to purchases and categories since. */
   function restoreSnapshot(state, prev) {
-    return { ...state, ...prev, paychecks: state.paychecks, transactions: state.transactions, catRules: state.catRules, categories: state.categories, catAlias: state.catAlias,
+    return { ...state, ...prev, paychecks: state.paychecks, transactions: state.transactions, catRules: state.catRules, categories: state.categories, catAlias: state.catAlias, catBudgets: state.catBudgets,
       balance: r2((prev.balance || 0) + purchasesTaken(prev) - purchasesTaken(state)) };
   }
 
@@ -439,9 +439,25 @@
   function renameCategory(state, from, name) {
     const to = cleanName(name); if (to === from) return;
     state.categories = state.categories.map(c => c === from ? to : c); repoint(state, from, to);
+    const b = (state.catBudgets || {})[from]; if (b) { delete state.catBudgets[from]; state.catBudgets[to] = b; }
   }
   function deleteCategory(state, name, moveTo) {
     state.categories = state.categories.filter(c => c !== name); repoint(state, name, moveTo);
+    if (state.catBudgets) delete state.catBudgets[name];
+  }
+  /* A category's monthly budget; blank or 0 removes it. */
+  function setCategoryBudget(state, name, amount) {
+    const n = r2(Math.max(0, Number(amount) || 0));
+    if (n) state.catBudgets[name] = n; else delete state.catBudgets[name];
+  }
+  /* Spending by category (largest first), plus budgeted categories with nothing spent yet.
+     left is null without a budget and negative when over it. */
+  function budgetRows(state, byCategory) {
+    const budgets = state.catBudgets || {}, spent = new Map(byCategory);
+    for (const c of [...state.categories, 'Other']) if (budgets[c] && !spent.has(c)) spent.set(c, 0);
+    const rows = [...spent].map(([name, v]) => { const budget = budgets[name] || null; return { name, spent: v, budget, left: budget ? r2(budget - v) : null }; });
+    const withB = rows.filter(r => r.budget), sum = k => r2(withB.reduce((a, r) => a + r[k], 0));
+    return { rows, budget: sum('budget'), left: sum('left') };
   }
   function categorize(t, rules, alias) {
     const k = ruleKey(t.desc); if (rules && rules[k]) return rules[k];
@@ -471,6 +487,6 @@
     return { done: false, perMonth: r2(perDay * 30.44), finish, onTrack: goal.targetDate ? toDay(finish) <= toDay(goal.targetDate) : null };
   }
 
-  const api = { parseCSV, parseAmount, parseDate, guessColumns, toTransactions, mergeTransactions, planImport, isPurchase, categorize, ruleKey, spendingByCategory, goalPace, CATEGORIES, defaultCategories, categoryError, addCategory, renameCategory, deleteCategory, debtSummary, debtPayoff, expectedDates, incomeStats, paychecksPerMonth, monthlyMin, occurrences, simulate, purchasesTaken, safeToSpend, restoreSnapshot, buildPlan, applyItem, nextPayday, payDates, allPaydays, paychecksBefore, nextDue, addDays, addMonths, toDay, todayLocal, r2 };
+  const api = { parseCSV, parseAmount, parseDate, guessColumns, toTransactions, mergeTransactions, planImport, isPurchase, categorize, ruleKey, spendingByCategory, goalPace, CATEGORIES, defaultCategories, categoryError, addCategory, renameCategory, deleteCategory, setCategoryBudget, budgetRows, debtSummary, debtPayoff, expectedDates, incomeStats, paychecksPerMonth, monthlyMin, occurrences, simulate, purchasesTaken, safeToSpend, restoreSnapshot, buildPlan, applyItem, nextPayday, payDates, allPaydays, paychecksBefore, nextDue, addDays, addMonths, toDay, todayLocal, r2 };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CashflowEngine = api;
 })(typeof window !== 'undefined' ? window : this);

@@ -165,3 +165,12 @@ const after2 = { ...imp, transactions: [{ ...imp.transactions[0], importedAs: pi
 const again = E.planImport(after2, stmt, '2026-12-11'); assert.strictEqual(again.rows.length + again.linked.length, 0); assert.strictEqual(again.skipped, 7);
 assert.strictEqual(safe([{ date: A(1), amount: -40, fromBalance: true }]).left, E.r2(full - 40));
 console.log('import tests pass');
+// ---- category budgets ----
+const cb = { categories: ['Food', 'Fun', 'Pets'], catAlias: {}, catRules: {}, transactions: [], catBudgets: {} };
+E.setCategoryBudget(cb, 'Food', '100'); E.setCategoryBudget(cb, 'Fun', 20); E.setCategoryBudget(cb, 'Pets', 30);
+let br = E.budgetRows(cb, [['Food', 60.5], ['Fun', 25], ['Other', 5]]);
+assert.deepStrictEqual(br.rows.map(r => [r.name, r.spent, r.left]), [['Food', 60.5, 39.5], ['Fun', 25, -5], ['Other', 5, null], ['Pets', 0, 30]]);
+assert.strictEqual(br.budget, 150); assert.strictEqual(br.left, 64.5);
+E.renameCategory(cb, 'Food', 'Groceries'); assert.strictEqual(cb.catBudgets.Groceries, 100); assert.ok(!cb.catBudgets.Food);
+E.deleteCategory(cb, 'Pets', 'Other'); E.setCategoryBudget(cb, 'Fun', ''); assert.deepStrictEqual(cb.catBudgets, { Groceries: 100 });
+console.log('budget tests pass');
