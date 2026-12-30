@@ -51,6 +51,6 @@ The Ahead tab plays out the next 6 months of paychecks (regular income at its us
 
 ## Budget report
 
-More > Budget report: one month's money in, bills paid, spending against category budgets, bills still due, and goals. Share it as a PDF through the phone's share menu, or save a PDF or spreadsheet (CSV). Files are made on the device. Individual purchases are left out unless you tick the box. A bill that was ticked in Plan and also imported from a statement is counted once in what's left over.
+More > Budget report: one month's money in, bills paid, spending against category budgets, unpaid bills and debt payments, debt balances, and goals. Share it as a PDF through the phone's share menu, or save a PDF or spreadsheet (CSV). Files are made on the device. Individual purchases are left out unless you tick the box. A bill that was ticked in Plan and also imported from a statement is counted once in what's left over.
 
 Run all tests: `for t in tests/*.test.js; do node $t || exit 1; done`

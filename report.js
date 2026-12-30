@@ -37,15 +37,18 @@
       const h = (g.history || []).filter(x => x.date <= to).at(-1);
       return h && { name: g.name, saved: current ? g.saved || 0 : h.saved, target: g.target };
     }).filter(Boolean);
-    const due = current ? E.occurrences(state, today, to).map(o => ({ name: o.bill.name, due: o.due, amount: o.amount, overdue: o.overdue })) : [];
+    // due by the end of the month and not ticked off yet, including anything still overdue from before it
+    const due = E.occurrences(state, from, to).map(o => ({ name: o.bill.name, due: o.due, amount: o.amount, overdue: o.due < today, debt: !!o.bill.isDebt }));
+    // only today's balance is known, so this is the same whichever month is open
+    const debts = (state.bills || []).filter(x => x.active !== false && x.isDebt && x.debtBalance > 0).map(x => ({ name: x.name, balance: x.debtBalance, rate: x.rate || 0 })).sort((a, c) => a.balance - c.balance);
     const income = [...bySource].map(([name, amount]) => ({ name, amount })).sort((a, c) => c.amount - a.amount);
-    const t = { income: sum(income, x => x.amount), bills: sum(bills, x => x.amount), spending: sp.total, twice: sum(twice, x => x.amount), saved: sum(saved, x => x.amount), due: sum(due, x => x.amount) };
+    const t = { income: sum(income, x => x.amount), bills: sum(bills, x => x.amount), spending: sp.total, twice: sum(twice, x => x.amount), saved: sum(saved, x => x.amount), due: sum(due, x => x.amount), debts: sum(debts, x => x.balance) };
     const pcs = state.paychecks || [];
     return {
-      ym, title: monthTitle(ym), current, made: today, income, bills, categories: b.rows, budget: b.budget, budgetLeft: b.left, due, goals, tx, twice, totals: t,
+      ym, title: monthTitle(ym), current, made: today, income, bills, categories: b.rows, budget: b.budget, budgetLeft: b.left, due, debts, goals, tx, twice, totals: t,
       left: r2(t.income - t.bills - t.spending + t.twice - t.saved),
       missingBills: pcs.length >= KEEP && from < pcs[0].date,
-      empty: !income.length && !bills.length && !tx.length && !saved.length
+      empty: !income.length && !bills.length && !tx.length && !saved.length && !due.length
     };
   }
   /* The lines that add up to what's left. */
@@ -54,6 +57,7 @@
     ...(r.totals.twice ? [[`Bills also counted in spending (${[...new Set(r.twice.map(x => x.name))].join(', ')})`, r.totals.twice]] : []),
     ...(r.totals.saved ? [['Put toward goals', -r.totals.saved]] : [])];
   const leftLabel = r => (r.left < 0 ? 'Over what came in' : 'Left over') + (r.current ? ' so far' : '');
+  const debtTitle = r => `Debts remaining on ${day(r.made)}`;
   const fileName = (r, ext) => `cashflow-report-${r.ym}.${ext}`;
 
   /* ---------- spreadsheet ---------- */
@@ -63,9 +67,10 @@
     const out = [['Budget report', r.title], ['Made on', r.made], []];
     const add = (head, rows) => { if (rows.length) out.push(head, ...rows, []); };
     add(['Summary', 'Amount'], [...summary(r), [leftLabel(r), r.left]]);
+    add(['Unpaid bills and debt payments', 'Amount', 'Due'], r.due.length ? [...r.due.map(b => [b.name, b.amount, b.due]), ['Total unpaid', r.totals.due]] : []);
+    add([debtTitle(r), 'Balance', 'Rate %'], r.debts.length ? [...r.debts.map(d => [d.name, d.balance, d.rate]), ['Total debt', r.totals.debts]] : []);
     add(['Spending by category', 'Spent', 'Budget', 'Left'], r.categories.map(c => [c.name, c.spent, c.budget ?? '', c.left ?? '']));
     add(['Bills and debts paid', 'Amount', 'Due'], r.bills.map(b => [b.name, b.amount, b.due || '']));
-    add(['Still due this month', 'Amount', 'Due'], r.due.map(b => [b.name, b.amount, b.due]));
     add(['Money in', 'Amount'], r.income.map(x => [x.name, x.amount]));
     add(['Goals', 'Saved', 'Target'], r.goals.map(g => [g.name, g.saved, g.target]));
     if (opts.purchases) add(['Purchases', 'Amount', 'Date', 'Category'], r.tx.map(t => [t.desc, -t.amount, t.date, t.category || 'Other']));
@@ -106,11 +111,17 @@
     text(`${r.current ? 'Month in progress. ' : ''}Made ${day(r.made)}, ${r.made.slice(0, 4)} with Cashflow`, L, PH - 100, { size: 9.5, color: W1 });
     text(leftLabel(r), R, PH - 50, { size: 11, color: W1, right: true });
     text(money(Math.abs(r.left)), R, PH - 78, { size: 24, bold: true, color: W1, right: true });
+    if (r.due.length) text(`${money(r.totals.due)} still unpaid`, R, PH - 100, { size: 9.5, color: W1, right: true });
     y = PH - 162;
 
     section('Summary', [], summary(r), ([k, v]) => { text(fit(k, 380, 10.5), L, y); text(money(v), R, y, { right: true }); });
     y += 14; rect(L, y + 14, R - L, .8, LINE); text(leftLabel(r), L, y - 2, { bold: true }); text(money(Math.abs(r.left)), R, y - 2, { bold: true, right: true, color: r.left < 0 ? RED : TEAL }); y -= 36;
 
+    const dated = b => { const f = { bold: b.total }; text(fit(b.name, 290, 10.5, b.total), L, y, f); if (b.due) text(`${b.overdue ? 'Overdue since' : 'Due'} ${day(b.due)}`, 454, y, { size: 9.5, color: b.overdue ? RED : MUTE, right: true }); text(money(b.amount), R, y, { ...f, right: true }); };
+    section('Unpaid bills and debt payments', [], r.due.length ? [...r.due, { name: 'Total unpaid', amount: r.totals.due, total: true }] : [], dated);
+    section(debtTitle(r), [['Rate', 454], ['Balance', R]], r.debts.length ? [...r.debts, { name: 'Total debt', balance: r.totals.debts, total: true }] : [], d => {
+      text(fit(d.name, 290, 10.5, d.total), L, y, { bold: d.total }); if (!d.total) text(`${d.rate}%`, 454, y, { color: MUTE, right: true }); text(money(d.balance), R, y, { bold: d.total, right: true });
+    });
     section('Spending by category', [['Spent', 372], ['Budget', 454], ['Left', R]], r.categories, c => {
       const over = c.left !== null && c.left < 0;
       text(fit(c.name, 240, 10.5), L, y); text(money(c.spent), 372, y, { right: true });
@@ -118,9 +129,7 @@
       text(c.budget ? (over ? `${money(-c.left)} over` : money(c.left)) : '-', R, y, { right: true, color: over ? RED : c.budget ? INK : MUTE });
       if (c.budget) { rect(L, y - 7, 240, 3, LINE); rect(L, y - 7, 240 * Math.min(1, c.spent / c.budget), 3, over ? RED : TEAL); }
     }, 26);
-    const dated = b => { text(fit(b.name, 300, 10.5), L, y); if (b.due) text(`${b.overdue ? 'Overdue since' : 'Due'} ${day(b.due)}`, 454, y, { size: 9.5, color: b.overdue ? RED : MUTE, right: true }); text(money(b.amount), R, y, { right: true }); };
     section('Bills and debts paid', [], r.bills, dated);
-    section('Still due this month', [], r.due, dated);
     section('Money in', [], r.income, x => { text(fit(x.name, 380, 10.5), L, y); text(money(x.amount), R, y, { right: true }); });
     section('Goals', [['Saved', 454], ['Target', R]], r.goals, g => { text(fit(g.name, 290, 10.5), L, y); text(money(g.saved), 454, y, { right: true }); text(money(g.target), R, y, { right: true, color: MUTE }); });
     if (opts.purchases) section('Purchases', [], r.tx, t => { text(day(t.date), L, y, { size: 9.5, color: MUTE }); text(fit(t.desc, 230, 10.5), 96, y); text(fit(t.category || 'Other', 110, 9.5), 340, y, { size: 9.5, color: MUTE }); text(money(-t.amount), R, y, { right: true }); }, 18);
@@ -137,6 +146,6 @@
     return Uint8Array.from(out, c => c.charCodeAt(0));
   }
 
-  const api = { build, payments, summary, leftLabel, monthTitle, fileName, toCSV, toPDF };
+  const api = { build, payments, summary, leftLabel, debtTitle, monthTitle, fileName, toCSV, toPDF };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CashflowReport = api;
 })(typeof window !== 'undefined' ? window : this);

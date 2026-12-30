@@ -13,11 +13,18 @@ const s = {
 };
 let r = R.build(s, '2026-12', '2026-12-28');
 assert.deepStrictEqual(r.bills.map(b => [b.name, b.amount]), [['Water', 40], ['Rent', 900], ['Extra on Card', 25]]); // rent includes the $300 saved earlier; set-asides aren't payments
-assert.deepStrictEqual(r.totals, { income: 3000, bills: 965, spending: 1920.5, twice: 900, saved: 50, due: 60 }); // only the imported rent is a double, not the hand-added $900
+assert.deepStrictEqual(r.totals, { income: 3000, bills: 965, spending: 1920.5, twice: 900, saved: 50, due: 60, debts: 0 }); // only the imported rent is a double, not the hand-added $900
 assert.strictEqual(r.left, 964.5);
 assert.strictEqual(E.r2(R.summary(r).reduce((a, x) => a + x[1], 0)), r.left); // the lines add up
 assert.strictEqual(r.categories.find(c => c.name === 'Food').left, -20.5);
 assert.deepStrictEqual(r.due.map(d => d.name), ['Phone']);
+// unpaid: missed weekly payments each count, older overdue bills carry in, next month's don't
+const u = { ...s, bills: [{ id: 'w', name: 'Card', amount: 10, due: '2026-12-15', repeat: 'weekly', isDebt: true, debtBalance: 300, rate: 20 }, { id: 'o', name: 'Old', amount: 7, due: '2026-10-02', repeat: 'once' }, ...s.bills] };
+const ur = R.build(u, '2026-12', '2026-12-28');
+assert.deepStrictEqual(ur.due.map(d => [d.name, d.due, d.overdue]), [['Old', '2026-10-02', true], ['Card', '2026-12-15', true], ['Card', '2026-12-22', true], ['Card', '2026-12-29', false], ['Phone', '2026-12-30', false]]);
+assert.deepStrictEqual([ur.totals.due, ur.totals.debts], [97, 300]);
+assert.ok(R.toCSV(ur).includes('Total unpaid,97.00') && R.toCSV(ur).includes('Card,300.00,20.00'));
+assert.ok(Buffer.from(R.toPDF(ur)).toString('latin1').includes('($97.00 still unpaid)'));
 const old = R.build(s, '2026-11', '2026-12-28');
 assert.deepStrictEqual([old.totals.income, old.totals.spending, old.goals[0].saved, old.due.length, old.left], [999, 5, 30, 0, 994]);
 assert.ok(R.build(s, '2026-09', '2026-12-28').empty);

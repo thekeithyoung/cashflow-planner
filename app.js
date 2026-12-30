@@ -591,18 +591,20 @@ function report() {
   let h = `${backToMore}<h1>Budget report</h1>
   <div class="card" style="padding:14px"><div class="calhead" style="margin:0"><button class="icon" data-rmonth="-1" aria-label="Previous month">‹</button><b>${r.title}</b><button class="icon" data-rmonth="1" aria-label="Next month" ${r.current ? 'disabled' : ''}>›</button></div></div>`;
   if (r.empty) h += `<div class="card"><p class="mute" style="margin:0">Nothing recorded this month${r.current ? ' yet. Log a paycheck or add spending and it shows up here' : ''}.</p></div>`;
-  else h += `<section class="hero"><div class="label">${R.leftLabel(r)}</div><div class="big" style="font-size:clamp(36px,11vw,50px)">${fmt(Math.abs(r.left))}</div><div class="sub">${fmt(r.totals.income)} came in${r.current ? ' this month' : ''}</div></section>
+  else h += `<section class="hero"><div class="label">${R.leftLabel(r)}</div><div class="big" style="font-size:clamp(36px,11vw,50px)">${fmt(Math.abs(r.left))}</div><div class="sub">${fmt(r.totals.income)} came in${r.due.length ? ` · ${fmt(r.totals.due)} still unpaid` : ''}</div></section>
   <div class="card"><div class="actions" style="margin-top:0">${share ? '<button data-act="sharereport">Share PDF</button>' : ''}<button${share ? ' class="ghost"' : ''} data-act="savepdf">Save PDF</button><button class="ghost" data-act="savecsv">Save spreadsheet</button></div>
     <label class="check" style="margin-bottom:0"><input type="checkbox" id="rp-tx" ${reportPurchases ? 'checked' : ''}> List every purchase in the report</label>
     <p class="small mute" style="margin:10px 0 0">The report is made on this device. It only leaves if you share it, and the file isn’t password-protected.</p></div>`;
   if (!r.empty) h += section('Summary', null, R.summary(r).map(([k, v]) => line(k, v)));
+  h += section('Unpaid bills and debt payments', r.totals.due, r.due.map(b => line(b.name, b.amount, (b.debt ? 'Debt payment · ' : '') + (b.overdue ? `<span style="color:var(--red)">Overdue since ${nice(b.due)}</span>` : `Due ${nice(b.due)}`))));
+  if (!r.empty && !r.due.length && state.bills.length) h += '<h2>Unpaid bills and debt payments</h2><div class="card"><p class="mute small" style="margin:0">Nothing left to pay for this month.</p></div>';
+  if (!r.empty) h += section(R.debtTitle(r), r.totals.debts, r.debts.map(d => line(d.name, d.balance, `${d.rate}% interest`)));
   h += section('Spending by category', r.totals.spending, r.categories.map(c => {
     const over = c.left !== null && c.left < 0;
     return `<div class="row"><div class="grow"><b>${esc(c.name)}</b>${c.budget ? `<div class="bar"><i style="width:${Math.min(100, Math.round(100 * c.spent / c.budget))}%${over ? ';background:var(--red)' : ''}"></i></div><span class="tag" style="margin-top:4px${over ? ';color:var(--red)' : ''}">${over ? `${fmt(-c.left)} over` : `${fmt(c.left)} left of`} ${fmt(c.budget)}</span>` : ''}</div><span class="money">${fmt(c.spent)}</span></div>`;
   }));
   h += section('Bills and debts paid', r.totals.bills, r.bills.map(b => line(b.name, b.amount, b.due ? `Due ${nice(b.due)}` : '')));
   if (r.missingBills) h += '<p class="small mute" style="margin:8px 4px">Cashflow keeps your last 26 paychecks, so some bills paid this month may be missing.</p>';
-  h += section('Still due this month', r.totals.due, r.due.map(b => line(b.name, b.amount, b.overdue ? `<span style="color:var(--red)">Overdue since ${nice(b.due)}</span>` : `Due ${nice(b.due)}`)));
   h += section('Money in', r.totals.income, r.income.map(x => line(x.name, x.amount)));
   h += section('Goals', null, r.goals.map(g => line(g.name, g.saved, `of ${fmt(g.target)}`)));
   if (reportPurchases) h += section('Purchases', r.totals.spending, r.tx.map(t => line(t.desc, E.r2(-t.amount), `${nice(t.date)} · ${esc(t.category || 'Other')}`)));
