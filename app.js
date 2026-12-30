@@ -2,6 +2,7 @@
 const E = window.CashflowEngine;
 const KEY = 'cashflow.v1';
 const C = window.CashflowCrypto;
+const R = window.CashflowReport;
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -208,7 +209,8 @@ function fixesForm() {
     if (kind === 'due') { const b = state.bills.find(x => x.id === id); close(); return billForm(b); }
     set(s => {
       const c = s.paychecks.at(-1);
-      if (kind === 'lower') { c.plan = E.buildPlan(s, c, { alreadyDeposited: true, minSpend: c.plan.suggestedSpend }); c.lowered = true; return; }
+      c.paidLog = R.payments(c); // the plan is rebuilt below, so keep what was already paid from it
+      if (kind === 'lower') { c.plan = E.buildPlan(s, c, { alreadyDeposited: true, minSpend: c.plan.suggestedSpend }); c.lowered = true; c.ticked = {}; c.undo = {}; c.order = []; return; }
       if (kind === 'goal') { const g = s.goals.find(x => x.id === id); const amt = Math.min(g.saved, c.plan.shortBy); g.saved = E.r2(g.saved - amt); s.balance = E.r2(s.balance + amt); }
       if (kind === 'spread') { const b = s.bills.find(x => x.id === id); b.spreadOver = Number(n); if (E.toDay(b.due) >= E.toDay(c.date)) b.due = E.addDays(c.date, -1); }
       c.plan = E.buildPlan(s, c, { alreadyDeposited: true }); c.ticked = {}; c.undo = {}; c.order = [];
@@ -267,6 +269,7 @@ function more() {
   <a class="card row" href="#history" style="text-decoration:none;color:inherit;padding:14px 18px">${ico('extra')}<div class="grow"><b>Income history</b><span class="tag">This month ${fmt(E.incomeStats(state.incomeLog, today()).thisMonth)} · this year ${fmt(E.incomeStats(state.incomeLog, today()).thisYear)}</span></div><span class="mute" aria-hidden="true">›</span></a>
   <h2>Money owed to you</h2>${expectedCard()}
   <h2>Goals</h2><a class="card row" href="#goals" style="text-decoration:none;color:inherit;padding:14px 18px">${ico('goal')}<div class="grow"><b>Savings goals</b><span class="tag">${gl.length ? `${fmt(E.r2(gl.reduce((a, g) => a + (g.saved || 0), 0)))} saved toward ${gl.length} goal${gl.length === 1 ? '' : 's'}` : 'Add something to save for'}</span></div><span class="mute" aria-hidden="true">›</span></a>
+  <h2>Reports</h2><a class="card row" href="#report" style="text-decoration:none;color:inherit;padding:14px 18px">${ico('bill')}<div class="grow"><b>Budget report</b><span class="tag">Money in, bills, spending and budgets by month, to share or save</span></div><span class="mute" aria-hidden="true">›</span></a>
   <h2>Backup</h2>
   <div class="card"><p class="small mute">${age === null ? '<b style="color:var(--red)">No backup yet.</b> ' : `Last backup ${nice(state.lastBackup)}${age ? ` (${age} day${age === 1 ? '' : 's'} ago)` : ', today'}. `}Your data lives only on this device. Keep a backup file somewhere safe, like iCloud Drive or Google Drive. You can protect it with a password.</p><div class="actions" style="margin-top:4px"><button data-act="backup">Back up now</button><button class="ghost" data-act="import">Restore</button></div></div>
   <h2>App lock</h2><div class="card">${lockKey ? `<p class="small mute"><b style="color:var(--brand)">On.</b> A PIN is needed to open Cashflow, and your data is stored encrypted on this device. It locks again after a minute in the background.</p><div class="actions" style="margin-top:4px"><button class="ghost" data-act="locknow">Lock now</button><button class="danger" data-act="lockoff">Turn off</button></div>` : `<p class="small mute">Ask for a PIN when Cashflow opens, and keep your data encrypted on this device.</p><button data-act="lockon">Set a PIN</button>`}</div>
@@ -350,7 +353,7 @@ function backupNudge() {
   if (state.backupSnooze && E.toDay(today()) < E.toDay(state.backupSnooze)) return '';
   return `<div class="alert ok"><b>${age === null ? 'Back up your data' : `Last backup was ${age} days ago`}</b>Everything lives only on this device. A backup file keeps it safe if your phone is lost or replaced.<div class="actions"><button data-act="backup">Back up now</button><button class="ghost" style="background:transparent;border-color:transparent;color:inherit" data-act="snooze">Remind me later</button></div></div>`;
 }
-function download(text, name) { const url = URL.createObjectURL(new Blob([text], { type: 'application/json' })); const a = Object.assign(document.createElement('a'), { href: url, download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); }
+function download(data, name, type = 'application/json') { const url = URL.createObjectURL(new Blob([data], { type })); const a = Object.assign(document.createElement('a'), { href: url, download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); }
 function backupForm() {
   sheet('Back up your data', `<p class="small mute">Save the file somewhere other than this device, like iCloud Drive, Google Drive or an email to yourself.</p>
     <label class="check"><input type="checkbox" name="usepw" id="f-usepw"> Protect it with a password</label>
@@ -566,6 +569,46 @@ function csvForm() {
   };
 }
 
+/* ---------- budget report ---------- */
+let reportMonth = null, reportPurchases = false;
+const reportNow = () => R.build(state, reportMonth, today());
+function reportFile(kind) {
+  const r = reportNow(), opts = { purchases: reportPurchases }, type = kind === 'pdf' ? 'application/pdf' : 'text/csv';
+  return new File([kind === 'pdf' ? R.toPDF(r, opts) : R.toCSV(r, opts)], R.fileName(r, kind), { type });
+}
+function saveReport(kind) { const f = reportFile(kind); download(f, f.name, f.type); }
+const canShareFiles = () => { try { return !!navigator.canShare?.({ files: [new File(['x'], 'x.pdf', { type: 'application/pdf' })] }); } catch { return false; } };
+async function shareReport() {
+  const f = reportFile('pdf');
+  try { await navigator.share({ files: [f], title: `${R.monthTitle(reportMonth)} budget report` }); }
+  catch (e) { if (e.name !== 'AbortError') download(f, f.name, f.type); } // closing the share menu isn't an error
+}
+function report() {
+  reportMonth = reportMonth || today().slice(0, 7);
+  const r = reportNow(), share = canShareFiles();
+  const line = (name, amount, tag = '', style = '') => `<div class="row"><div class="grow"><b>${esc(name)}</b>${tag ? `<span class="tag">${tag}</span>` : ''}</div><span class="money"${style ? ` style="${style}"` : ''}>${fmt(amount)}</span></div>`;
+  const section = (title, total, rows) => rows.length ? `<div class="sechead"><h2>${title}</h2>${total !== null ? `<span class="money mute">${fmt(total)}</span>` : ''}</div><div class="card list">${rows.join('')}</div>` : '';
+  let h = `${backToMore}<h1>Budget report</h1>
+  <div class="card" style="padding:14px"><div class="calhead" style="margin:0"><button class="icon" data-rmonth="-1" aria-label="Previous month">‹</button><b>${r.title}</b><button class="icon" data-rmonth="1" aria-label="Next month" ${r.current ? 'disabled' : ''}>›</button></div></div>`;
+  if (r.empty) h += `<div class="card"><p class="mute" style="margin:0">Nothing recorded this month${r.current ? ' yet. Log a paycheck or add spending and it shows up here' : ''}.</p></div>`;
+  else h += `<section class="hero"><div class="label">${R.leftLabel(r)}</div><div class="big" style="font-size:clamp(36px,11vw,50px)">${fmt(Math.abs(r.left))}</div><div class="sub">${fmt(r.totals.income)} came in${r.current ? ' this month' : ''}</div></section>
+  <div class="card"><div class="actions" style="margin-top:0">${share ? '<button data-act="sharereport">Share PDF</button>' : ''}<button${share ? ' class="ghost"' : ''} data-act="savepdf">Save PDF</button><button class="ghost" data-act="savecsv">Save spreadsheet</button></div>
+    <label class="check" style="margin-bottom:0"><input type="checkbox" id="rp-tx" ${reportPurchases ? 'checked' : ''}> List every purchase in the report</label>
+    <p class="small mute" style="margin:10px 0 0">The report is made on this device. It only leaves if you share it, and the file isn’t password-protected.</p></div>`;
+  if (!r.empty) h += section('Summary', null, R.summary(r).map(([k, v]) => line(k, v)));
+  h += section('Spending by category', r.totals.spending, r.categories.map(c => {
+    const over = c.left !== null && c.left < 0;
+    return `<div class="row"><div class="grow"><b>${esc(c.name)}</b>${c.budget ? `<div class="bar"><i style="width:${Math.min(100, Math.round(100 * c.spent / c.budget))}%${over ? ';background:var(--red)' : ''}"></i></div><span class="tag" style="margin-top:4px${over ? ';color:var(--red)' : ''}">${over ? `${fmt(-c.left)} over` : `${fmt(c.left)} left of`} ${fmt(c.budget)}</span>` : ''}</div><span class="money">${fmt(c.spent)}</span></div>`;
+  }));
+  h += section('Bills and debts paid', r.totals.bills, r.bills.map(b => line(b.name, b.amount, b.due ? `Due ${nice(b.due)}` : '')));
+  if (r.missingBills) h += '<p class="small mute" style="margin:8px 4px">Cashflow keeps your last 26 paychecks, so some bills paid this month may be missing.</p>';
+  h += section('Still due this month', r.totals.due, r.due.map(b => line(b.name, b.amount, b.overdue ? `<span style="color:var(--red)">Overdue since ${nice(b.due)}</span>` : `Due ${nice(b.due)}`)));
+  h += section('Money in', r.totals.income, r.income.map(x => line(x.name, x.amount)));
+  h += section('Goals', null, r.goals.map(g => line(g.name, g.saved, `of ${fmt(g.target)}`)));
+  if (reportPurchases) h += section('Purchases', r.totals.spending, r.tx.map(t => line(t.desc, E.r2(-t.amount), `${nice(t.date)} · ${esc(t.category || 'Other')}`)));
+  return h + `<p class="small mute" style="margin:12px 4px">Bills count in the month of the paycheck you ticked them off in. Money in is what you’ve logged.</p>`;
+}
+
 /* ---------- forms in a bottom sheet ---------- */
 function sheet(title, fields, onSave, onDelete) {
   $('#sheet').innerHTML = `<div class="sheet"><form><h2 style="margin-top:0">${esc(title)}</h2>${fields}<div class="actions"><button>Save</button><button type="button" class="ghost" data-close>Cancel</button>${onDelete ? '<button type="button" class="danger" data-del>Delete</button>' : ''}</div></form></div>`;
@@ -651,6 +694,7 @@ const ACT = {
   lower: () => set(s => { const c = s.paychecks.at(-1); const ns = c.plan.suggestedSpend; c.plan = E.buildPlan(s, c, { alreadyDeposited: true, minSpend: ns }); c.lowered = true; }),
   replan: () => set(s => { const c = s.paychecks.at(-1); c.plan = E.buildPlan(s, c, { alreadyDeposited: true }); c.lowered = false; }),
   unlog: () => set(s => { const c = s.paychecks.pop(); s.balance = E.r2(s.balance - c.amount); s.incomeLog = s.incomeLog.filter(x => x.id !== c.id); }),
+  sharereport: shareReport, savepdf: () => saveReport('pdf'), savecsv: () => saveReport('csv'),
   addexp: () => expForm(), addpast: () => pastForm(),
   export_old: () => { const url = URL.createObjectURL(new Blob([backupText()], { type: 'application/json' })); const a = Object.assign(document.createElement('a'), { href: url, download: `cashflow-backup-${today()}.json` }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); render(); },
   copy: async e => { try { await navigator.clipboard.writeText(backupText()); e.target.textContent = 'Copied'; } catch { e.target.textContent = 'Copy blocked here'; } },
@@ -664,6 +708,7 @@ document.addEventListener('click', e => {
   const d = t.dataset;
   if (d.act && ACT[d.act]) return ACT[d.act](e);
   if (d.smonth) { spendMonth = E.addMonths(`${spendMonth}-01`, Number(d.smonth), 1).slice(0, 7); return render(); }
+  if (d.rmonth) { reportMonth = E.addMonths(`${reportMonth}-01`, Number(d.rmonth), 1).slice(0, 7); return render(); }
   if (d.deltx) return set(s => { const t = s.transactions.find(t => t.id === d.deltx); if (t?.fromBalance) s.balance = E.r2(s.balance - t.amount); s.transactions = s.transactions.filter(x => x !== t); });
   if (d.aview) { aheadView = d.aview; return render(); }
   if (d.cal) { const [y, m] = (calMonth || today().slice(0, 7)).split('-').map(Number); calMonth = E.addMonths(`${y}-${String(m).padStart(2, '0')}-01`, Number(d.cal), 1).slice(0, 7); calDay = `${calMonth}-01`; return render(); }
@@ -681,6 +726,7 @@ document.addEventListener('click', e => {
   if (d.editInc) return incForm(state.incomes.find(i => i.id === d.editInc));
 });
 document.addEventListener('change', e => {
+  if (e.target.id === 'rp-tx') { reportPurchases = e.target.checked; return render(); }
   const tc = e.target.dataset?.txcat;
   if (tc) return set(s => { const t = s.transactions.find(x => x.id === tc), k = E.ruleKey(t.desc), cat = e.target.value; s.catRules[k] = cat; for (const x of s.transactions) if (E.ruleKey(x.desc) === k) x.category = cat; });
   const i = e.target.dataset?.tick; if (i === undefined) return;
@@ -703,10 +749,10 @@ document.addEventListener('submit', e => {
 
 function render() {
   const tab = (location.hash.slice(1) || 'home');
-  $('#nav').innerHTML = state ? TABS.map(([k, v]) => `<a href="#${k}" class="${k === ({ history: 'more', income: 'more', goals: 'more', categories: 'spending' }[tab] || tab) ? 'on' : ''}">${IC[k]}${v}</a>`).join('') : '';
+  $('#nav').innerHTML = state ? TABS.map(([k, v]) => `<a href="#${k}" class="${k === ({ history: 'more', income: 'more', goals: 'more', report: 'more', categories: 'spending' }[tab] || tab) ? 'on' : ''}">${IC[k]}${v}</a>`).join('') : '';
   if (locked) { $('#nav').innerHTML = ''; $('#app').innerHTML = lockScreen(); setTimeout(() => $('#u-pin')?.focus(), 0); return; }
   if (!state) { $('#app').innerHTML = welcome(); return; }
-  const view = { home, plan, ahead, bills, goals, income, more, history, spending, categories }[tab] || home;
+  const view = { home, plan, ahead, bills, goals, income, more, history, report, spending, categories }[tab] || home;
   $('#app').innerHTML = view();
 }
 addEventListener('hashchange', render);
