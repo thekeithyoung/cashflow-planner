@@ -487,6 +487,6 @@
     return { done: false, perMonth: r2(perDay * 30.44), finish, onTrack: goal.targetDate ? toDay(finish) <= toDay(goal.targetDate) : null };
   }
 
-  const api = { parseCSV, parseAmount, parseDate, guessColumns, toTransactions, mergeTransactions, planImport, isPurchase, categorize, ruleKey, spendingByCategory, goalPace, CATEGORIES, defaultCategories, categoryError, addCategory, renameCategory, deleteCategory, setCategoryBudget, budgetRows, debtSummary, debtPayoff, expectedDates, incomeStats, paychecksPerMonth, monthlyMin, occurrences, simulate, purchasesTaken, safeToSpend, restoreSnapshot, buildPlan, applyItem, nextPayday, payDates, allPaydays, paychecksBefore, nextDue, addDays, addMonths, toDay, todayLocal, r2 };
+  const api = { parseCSV, parseAmount, parseDate, guessColumns, toTransactions, mergeTransactions, planImport, matchBill, isPurchase, categorize, ruleKey, spendingByCategory, goalPace, CATEGORIES, defaultCategories, categoryError, addCategory, renameCategory, deleteCategory, setCategoryBudget, budgetRows, debtSummary, debtPayoff, expectedDates, incomeStats, paychecksPerMonth, monthlyMin, occurrences, simulate, purchasesTaken, safeToSpend, restoreSnapshot, buildPlan, applyItem, nextPayday, payDates, allPaydays, paychecksBefore, nextDue, addDays, addMonths, toDay, todayLocal, r2 };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CashflowEngine = api;
 })(typeof window !== 'undefined' ? window : this);

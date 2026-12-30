@@ -28,6 +28,7 @@ The Ahead tab plays out the next 6 months of paychecks (regular income at its us
 
 - `engine.js`: the allocation rules, pure functions
 - `app.js`: screens and storage (localStorage key `cashflow.v1`)
+- `report.js`: the monthly budget report, as numbers, PDF and CSV
 - `sw.js`: offline cache
 - `tests/engine.test.js`: run with `node tests/engine.test.js`
 
@@ -48,4 +49,8 @@ The Ahead tab plays out the next 6 months of paychecks (regular income at its us
 - **Spending** (Spending tab, or + on Home): add purchases by hand, or import a CSV statement you downloaded from your bank yourself. The file is read on the device; nothing connects to a bank. Columns are guessed (date, description, amount, or separate money in/out) and can be changed; repeat imports skip duplicates. Purchases are sorted into categories by keywords, and changing a category teaches it for that store. Add, rename or delete categories with Edit categories, and give each an optional monthly budget: Spending shows what's spent and what's left. Purchases lower your balance and safe to spend, and deleting one restores it. For imports you pick the first day your balance doesn't include yet; purchases you already added by hand are skipped, and ones that look like a bill start unticked because ticking the bill in the plan already lowers the balance.
 - **Goal charts** (More > Goals): a progress ring, saved over time, and a projected finish date at your current pace, compared with the target date.
 
-Run all tests: `node tests/engine.test.js && node tests/crypto.test.js`
+## Budget report
+
+More > Budget report: one month's money in (received and still expected), bills and debts (paid, still unpaid, and balances left), spending against category budgets, and goals. Share it as a PDF through the phone's share menu, or save a PDF or spreadsheet (CSV). Files are made on the device. Individual purchases are left out unless you tick the box. A bill that was ticked in Plan and also imported from a statement is counted once in what's left over.
+
+Run all tests: `for t in tests/*.test.js; do node $t || exit 1; done`
