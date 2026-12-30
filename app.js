@@ -596,19 +596,19 @@ function report() {
     <label class="check" style="margin-bottom:0"><input type="checkbox" id="rp-tx" ${reportPurchases ? 'checked' : ''}> List every purchase in the report</label>
     <p class="small mute" style="margin:10px 0 0">The report is made on this device. It only leaves if you share it, and the file isn’t password-protected.</p></div>`;
   if (!r.empty) h += section('Summary', null, R.summary(r).map(([k, v]) => line(k, v)));
-  h += section('Unpaid bills and debt payments', r.totals.due, r.due.map(b => line(b.name, b.amount, (b.debt ? 'Debt payment · ' : '') + (b.overdue ? `<span style="color:var(--red)">Overdue since ${nice(b.due)}</span>` : `Due ${nice(b.due)}`))));
-  if (!r.empty && !r.due.length && state.bills.length) h += '<h2>Unpaid bills and debt payments</h2><div class="card"><p class="mute small" style="margin:0">Nothing left to pay for this month.</p></div>';
-  if (!r.empty) h += section(R.debtTitle(r), r.totals.debts, r.debts.map(d => line(d.name, d.balance, `${d.rate}% interest`)));
+  // one card per section, with a labelled subtotal above each group
+  const grouped = (title, groups, extra = '') => groups.length ? `<div class="sechead"><h2>${title}</h2></div><div class="card list">${groups.map(g => `<div class="row" style="padding:14px 0 4px;border:0"><div class="grow small mute" style="font-weight:600">${esc(g.title)}</div><span class="money">${fmt(g.total)}</span></div>` +
+    g.rows.map(x => `<div class="row" style="padding:10px 0 10px 12px"><div class="grow"><b style="font-size:15px">${esc(x.name)}</b>${x.note ? `<span class="tag"${x.late ? ' style="color:var(--red)"' : ''}>${esc(x.note)}</span>` : ''}</div><span class="money" style="font-weight:500">${fmt(x.amount)}</span></div>`).join('')).join('')}${extra}</div>` : '';
+  h += grouped('Money in', R.incomeGroups(r));
+  h += grouped('Bills and debts', R.billGroups(r), !r.empty && !r.due.length ? '<p class="small mute" style="margin:12px 0">Nothing left to pay for this month.</p>' : '');
+  if (r.missingBills) h += '<p class="small mute" style="margin:8px 4px">Cashflow keeps your last 26 paychecks, so some bills paid this month may be missing.</p>';
   h += section('Spending by category', r.totals.spending, r.categories.map(c => {
     const over = c.left !== null && c.left < 0;
     return `<div class="row"><div class="grow"><b>${esc(c.name)}</b>${c.budget ? `<div class="bar"><i style="width:${Math.min(100, Math.round(100 * c.spent / c.budget))}%${over ? ';background:var(--red)' : ''}"></i></div><span class="tag" style="margin-top:4px${over ? ';color:var(--red)' : ''}">${over ? `${fmt(-c.left)} over` : `${fmt(c.left)} left of`} ${fmt(c.budget)}</span>` : ''}</div><span class="money">${fmt(c.spent)}</span></div>`;
   }));
-  h += section('Bills and debts paid', r.totals.bills, r.bills.map(b => line(b.name, b.amount, b.due ? `Due ${nice(b.due)}` : '')));
-  if (r.missingBills) h += '<p class="small mute" style="margin:8px 4px">Cashflow keeps your last 26 paychecks, so some bills paid this month may be missing.</p>';
-  h += section('Money in', r.totals.income, r.income.map(x => line(x.name, x.amount)));
   h += section('Goals', null, r.goals.map(g => line(g.name, g.saved, `of ${fmt(g.target)}`)));
   if (reportPurchases) h += section('Purchases', r.totals.spending, r.tx.map(t => line(t.desc, E.r2(-t.amount), `${nice(t.date)} · ${esc(t.category || 'Other')}`)));
-  return h + `<p class="small mute" style="margin:12px 4px">Bills count in the month of the paycheck you ticked them off in. Money in is what you’ve logged.</p>`;
+  return h + `<p class="small mute" style="margin:12px 4px">Bills count in the month of the paycheck you ticked them off in. Expected income uses each source’s usual amount and leaves out irregular pay. It isn’t part of what’s left over until you log it.</p>`;
 }
 
 /* ---------- forms in a bottom sheet ---------- */

@@ -13,7 +13,7 @@ const s = {
 };
 let r = R.build(s, '2026-12', '2026-12-28');
 assert.deepStrictEqual(r.bills.map(b => [b.name, b.amount]), [['Water', 40], ['Rent', 900], ['Extra on Card', 25]]); // rent includes the $300 saved earlier; set-asides aren't payments
-assert.deepStrictEqual(r.totals, { income: 3000, bills: 965, spending: 1920.5, twice: 900, saved: 50, due: 60, debts: 0 }); // only the imported rent is a double, not the hand-added $900
+assert.deepStrictEqual(r.totals, { expected: 0, income: 3000, bills: 965, spending: 1920.5, twice: 900, saved: 50, due: 60, debts: 0 }); // only the imported rent is a double, not the hand-added $900
 assert.strictEqual(r.left, 964.5);
 assert.strictEqual(E.r2(R.summary(r).reduce((a, x) => a + x[1], 0)), r.left); // the lines add up
 assert.strictEqual(r.categories.find(c => c.name === 'Food').left, -20.5);
@@ -23,8 +23,17 @@ const u = { ...s, bills: [{ id: 'w', name: 'Card', amount: 10, due: '2026-12-15'
 const ur = R.build(u, '2026-12', '2026-12-28');
 assert.deepStrictEqual(ur.due.map(d => [d.name, d.due, d.overdue]), [['Old', '2026-10-02', true], ['Card', '2026-12-15', true], ['Card', '2026-12-22', true], ['Card', '2026-12-29', false], ['Phone', '2026-12-30', false]]);
 assert.deepStrictEqual([ur.totals.due, ur.totals.debts], [97, 300]);
-assert.ok(R.toCSV(ur).includes('Total unpaid,97.00') && R.toCSV(ur).includes('Card,300.00,20.00'));
+assert.ok(R.toCSV(ur).includes('Total: Still unpaid,97.00') && R.toCSV(ur).includes('Card,300.00,Debt balances on Dec 28,,20% interest'));
 assert.ok(Buffer.from(R.toPDF(ur)).toString('latin1').includes('($97.00 still unpaid)'));
+// expected income: logged paydays are received even when a few days off; missed ones and money owed still show
+const job = { id: 'j', name: 'Job', amount: 700, schedule: { type: 'weekly', anchor: '2026-12-04' } }, L = d => ({ date: d, amount: 700, source: 'j', sourceName: 'Job' });
+const xs = { ...s, incomes: [job, { id: 'n', name: 'New', amount: 50, schedule: { type: 'monthly', day: 2 } }, { id: 'q', name: 'Gigs', amount: 90, schedule: { type: 'irregular' } }],
+  incomeLog: [L('2026-12-04'), L('2026-12-10')], expected: [{ name: 'Refund', total: 80, received: 0, repeat: 'once', nextDate: '2026-11-30' }, { name: 'Later', total: 5, repeat: 'once', nextDate: '2027-01-02' }] };
+const xr = R.build(xs, '2026-12', '2026-12-22');
+assert.deepStrictEqual(xr.expected.map(x => [x.name, x.date, x.late]), [['Refund', '2026-11-30', true], ['Job', '2026-12-18', true], ['Job', '2026-12-25', false]]);
+assert.deepStrictEqual([xr.totals.income, xr.totals.expected], [1400, 1480]);
+assert.strictEqual(xr.left, E.r2(1400 - 965 - 1920.5 + 900 - 50)); // expected money isn't counted until it arrives
+assert.deepStrictEqual(R.build(xs, '2026-11', '2026-12-22').expected.map(x => x.name), ['Refund']); // no old paydays in past months
 const old = R.build(s, '2026-11', '2026-12-28');
 assert.deepStrictEqual([old.totals.income, old.totals.spending, old.goals[0].saved, old.due.length, old.left], [999, 5, 30, 0, 994]);
 assert.ok(R.build(s, '2026-09', '2026-12-28').empty);

@@ -21,6 +21,23 @@
     return [...(pc.paidLog || []), ...now].filter(p => p.amount > 0);
   }
 
+  /* Income expected this month that hasn't been logged: regular paydays (current month only) and money owed to you.
+     A payday counts as received when a paycheck from that source was logged within a few days of it. */
+  function expectedIncome(state, from, to, today, current) {
+    const out = [], log = state.incomeLog || [];
+    if (current) for (const inc of state.incomes || []) {
+      const mine = log.filter(x => x.source === inc.id).map(x => E.toDay(x.date)), first = Math.min(...mine), near = (inc.schedule || {}).type === 'weekly' ? 3 : 5;
+      for (const d of E.payDates(inc, addDays(from, -1), to)) {
+        const n = E.toDay(d), hit = mine.filter(x => Math.abs(x - n) <= near).sort((a, b) => Math.abs(a - n) - Math.abs(b - n))[0];
+        if (hit !== undefined) { mine.splice(mine.indexOf(hit), 1); continue; }
+        if (d < today && first >= n) continue; // before this income was first logged here
+        out.push({ name: inc.name, date: d, amount: inc.amount || 0, late: d < today });
+      }
+    }
+    for (const x of E.expectedDates(state, '2000-01-01', to)) out.push({ name: x.name, date: x.date, amount: x.amount, late: x.date < today });
+    return out.filter(x => x.amount > 0).sort((a, b) => a.date.localeCompare(b.date));
+  }
+
   function build(state, ym, today) {
     const from = `${ym}-01`, to = addDays(addMonths(from, 1, 1), -1), current = ym === today.slice(0, 7);
     const inMonth = x => x.date >= from && x.date <= to;
@@ -42,13 +59,14 @@
     // only today's balance is known, so this is the same whichever month is open
     const debts = (state.bills || []).filter(x => x.active !== false && x.isDebt && x.debtBalance > 0).map(x => ({ name: x.name, balance: x.debtBalance, rate: x.rate || 0 })).sort((a, c) => a.balance - c.balance);
     const income = [...bySource].map(([name, amount]) => ({ name, amount })).sort((a, c) => c.amount - a.amount);
-    const t = { income: sum(income, x => x.amount), bills: sum(bills, x => x.amount), spending: sp.total, twice: sum(twice, x => x.amount), saved: sum(saved, x => x.amount), due: sum(due, x => x.amount), debts: sum(debts, x => x.balance) };
+    const expected = expectedIncome(state, from, to, today, current);
+    const t = { expected: sum(expected, x => x.amount), income: sum(income, x => x.amount), bills: sum(bills, x => x.amount), spending: sp.total, twice: sum(twice, x => x.amount), saved: sum(saved, x => x.amount), due: sum(due, x => x.amount), debts: sum(debts, x => x.balance) };
     const pcs = state.paychecks || [];
     return {
-      ym, title: monthTitle(ym), current, made: today, income, bills, categories: b.rows, budget: b.budget, budgetLeft: b.left, due, debts, goals, tx, twice, totals: t,
+      ym, title: monthTitle(ym), current, made: today, income, expected, bills, categories: b.rows, budget: b.budget, budgetLeft: b.left, due, debts, goals, tx, twice, totals: t,
       left: r2(t.income - t.bills - t.spending + t.twice - t.saved),
       missingBills: pcs.length >= KEEP && from < pcs[0].date,
-      empty: !income.length && !bills.length && !tx.length && !saved.length && !due.length
+      empty: !income.length && !bills.length && !tx.length && !saved.length && !due.length && !expected.length
     };
   }
   /* The lines that add up to what's left. */
@@ -57,7 +75,14 @@
     ...(r.totals.twice ? [[`Bills also counted in spending (${[...new Set(r.twice.map(x => x.name))].join(', ')})`, r.totals.twice]] : []),
     ...(r.totals.saved ? [['Put toward goals', -r.totals.saved]] : [])];
   const leftLabel = r => (r.left < 0 ? 'Over what came in' : 'Left over') + (r.current ? ' so far' : '');
-  const debtTitle = r => `Debts remaining on ${day(r.made)}`;
+  /* Sections made of groups, each with its own total, shared by the screen, the PDF and the spreadsheet. */
+  const billGroups = r => [
+    { title: 'Paid', total: r.totals.bills, rows: r.bills.map(b => ({ name: b.name, amount: b.amount, note: b.due ? `Due ${day(b.due)}` : '', date: b.due })) },
+    { title: 'Still unpaid', total: r.totals.due, rows: r.due.map(b => ({ name: b.name, amount: b.amount, note: `${b.overdue ? 'Overdue since' : 'Due'} ${day(b.due)}`, late: b.overdue, date: b.due })) },
+    { title: `Debt balances on ${day(r.made)}`, total: r.totals.debts, rows: r.debts.map(d => ({ name: d.name, amount: d.balance, note: `${d.rate}% interest` })) }].filter(g => g.rows.length);
+  const incomeGroups = r => [
+    { title: 'Received', total: r.totals.income, rows: r.income.map(x => ({ name: x.name, amount: x.amount, note: '' })) },
+    { title: 'Expected, not received yet', total: r.totals.expected, rows: r.expected.map(x => ({ name: x.name, amount: x.amount, note: `${x.late ? 'Was expected' : 'Expected'} ${day(x.date)}`, late: x.late, date: x.date })) }].filter(g => g.rows.length);
   const fileName = (r, ext) => `cashflow-report-${r.ym}.${ext}`;
 
   /* ---------- spreadsheet ---------- */
@@ -67,11 +92,10 @@
     const out = [['Budget report', r.title], ['Made on', r.made], []];
     const add = (head, rows) => { if (rows.length) out.push(head, ...rows, []); };
     add(['Summary', 'Amount'], [...summary(r), [leftLabel(r), r.left]]);
-    add(['Unpaid bills and debt payments', 'Amount', 'Due'], r.due.length ? [...r.due.map(b => [b.name, b.amount, b.due]), ['Total unpaid', r.totals.due]] : []);
-    add([debtTitle(r), 'Balance', 'Rate %'], r.debts.length ? [...r.debts.map(d => [d.name, d.balance, d.rate]), ['Total debt', r.totals.debts]] : []);
+    const grouped = (title, groups) => add([title, 'Amount', 'Status', 'Date', 'Note'], groups.flatMap(g => [...g.rows.map(x => [x.name, x.amount, g.title, x.date || '', x.note]), [`Total: ${g.title}`, g.total]]));
+    grouped('Money in', incomeGroups(r));
+    grouped('Bills and debts', billGroups(r));
     add(['Spending by category', 'Spent', 'Budget', 'Left'], r.categories.map(c => [c.name, c.spent, c.budget ?? '', c.left ?? '']));
-    add(['Bills and debts paid', 'Amount', 'Due'], r.bills.map(b => [b.name, b.amount, b.due || '']));
-    add(['Money in', 'Amount'], r.income.map(x => [x.name, x.amount]));
     add(['Goals', 'Saved', 'Target'], r.goals.map(g => [g.name, g.saved, g.target]));
     if (opts.purchases) add(['Purchases', 'Amount', 'Date', 'Category'], r.tx.map(t => [t.desc, -t.amount, t.date, t.category || 'Other']));
     return '\ufeff' + out.map(row => row.map(cell).join(',')).join('\r\n');
@@ -99,7 +123,7 @@
     const section = (title, cols, rows, draw, h = 20) => {
       if (!rows.length) return;
       room(26 + h * Math.min(2, rows.length)); heading(title, cols);
-      for (const row of rows) { if (room(h)) heading(`${title}, continued`, cols); draw(row); y -= h; }
+      for (const row of rows) { if (room(row.head ? h * 2 : h)) heading(`${title}, continued`, cols); draw(row); y -= h; }
       y -= 14;
     };
 
@@ -117,11 +141,12 @@
     section('Summary', [], summary(r), ([k, v]) => { text(fit(k, 380, 10.5), L, y); text(money(v), R, y, { right: true }); });
     y += 14; rect(L, y + 14, R - L, .8, LINE); text(leftLabel(r), L, y - 2, { bold: true }); text(money(Math.abs(r.left)), R, y - 2, { bold: true, right: true, color: r.left < 0 ? RED : TEAL }); y -= 36;
 
-    const dated = b => { const f = { bold: b.total }; text(fit(b.name, 290, 10.5, b.total), L, y, f); if (b.due) text(`${b.overdue ? 'Overdue since' : 'Due'} ${day(b.due)}`, 454, y, { size: 9.5, color: b.overdue ? RED : MUTE, right: true }); text(money(b.amount), R, y, { ...f, right: true }); };
-    section('Unpaid bills and debt payments', [], r.due.length ? [...r.due, { name: 'Total unpaid', amount: r.totals.due, total: true }] : [], dated);
-    section(debtTitle(r), [['Rate', 454], ['Balance', R]], r.debts.length ? [...r.debts, { name: 'Total debt', balance: r.totals.debts, total: true }] : [], d => {
-      text(fit(d.name, 290, 10.5, d.total), L, y, { bold: d.total }); if (!d.total) text(`${d.rate}%`, 454, y, { color: MUTE, right: true }); text(money(d.balance), R, y, { bold: d.total, right: true });
+    const grouped = (title, groups) => section(title, [], groups.flatMap(g => [{ head: g }, ...g.rows]), x => {
+      if (x.head) { text(x.head.title, L, y, { size: 9.5, bold: true, color: MUTE }); text(money(x.head.total), R, y, { bold: true, right: true }); return; }
+      text(fit(x.name, 270, 10.5), L + 12, y); if (x.note) text(x.note, 454, y, { size: 9.5, color: x.late ? RED : MUTE, right: true }); text(money(x.amount), R, y, { right: true });
     });
+    grouped('Money in', incomeGroups(r));
+    grouped('Bills and debts', billGroups(r));
     section('Spending by category', [['Spent', 372], ['Budget', 454], ['Left', R]], r.categories, c => {
       const over = c.left !== null && c.left < 0;
       text(fit(c.name, 240, 10.5), L, y); text(money(c.spent), 372, y, { right: true });
@@ -129,8 +154,6 @@
       text(c.budget ? (over ? `${money(-c.left)} over` : money(c.left)) : '-', R, y, { right: true, color: over ? RED : c.budget ? INK : MUTE });
       if (c.budget) { rect(L, y - 7, 240, 3, LINE); rect(L, y - 7, 240 * Math.min(1, c.spent / c.budget), 3, over ? RED : TEAL); }
     }, 26);
-    section('Bills and debts paid', [], r.bills, dated);
-    section('Money in', [], r.income, x => { text(fit(x.name, 380, 10.5), L, y); text(money(x.amount), R, y, { right: true }); });
     section('Goals', [['Saved', 454], ['Target', R]], r.goals, g => { text(fit(g.name, 290, 10.5), L, y); text(money(g.saved), 454, y, { right: true }); text(money(g.target), R, y, { right: true, color: MUTE }); });
     if (opts.purchases) section('Purchases', [], r.tx, t => { text(day(t.date), L, y, { size: 9.5, color: MUTE }); text(fit(t.desc, 230, 10.5), 96, y); text(fit(t.category || 'Other', 110, 9.5), 340, y, { size: 9.5, color: MUTE }); text(money(-t.amount), R, y, { right: true }); }, 18);
     pages.forEach((p, i) => { ops = p; text(`${r.title} budget report`, L, 36, { size: 8.5, color: MUTE }); text(`Page ${i + 1} of ${pages.length}`, R, 36, { size: 8.5, color: MUTE, right: true }); });
@@ -146,6 +169,6 @@
     return Uint8Array.from(out, c => c.charCodeAt(0));
   }
 
-  const api = { build, payments, summary, leftLabel, debtTitle, monthTitle, fileName, toCSV, toPDF };
+  const api = { build, payments, summary, leftLabel, billGroups, incomeGroups, monthTitle, fileName, toCSV, toPDF };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CashflowReport = api;
 })(typeof window !== 'undefined' ? window : this);
