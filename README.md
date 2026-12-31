@@ -6,7 +6,7 @@ An offline paycheck planner. You type in your balance, income, bills and goals; 
 
 Open the GitHub Pages link once while online, then add it to your home screen (Safari: Share > Add to Home Screen; Chrome: menu > Install app). After that it works offline.
 
-Back up regularly from the Backup tab: your data exists only on the device you use.
+Back up regularly from More > Backup: your data exists only on the device you use.
 
 ## How a paycheck is split
 
